@@ -356,7 +356,11 @@ test.describe("Orbit Web E2E & Responsive Verification", () => {
       for (const route of ["/", "/doc", "/app"]) {
         await page.goto(route);
         const overflow = await page.evaluate(() => {
-          return document.documentElement.scrollWidth > window.innerWidth;
+          const browser = globalThis as unknown as {
+            document: { documentElement: { scrollWidth: number } };
+            innerWidth: number;
+          };
+          return browser.document.documentElement.scrollWidth > browser.innerWidth;
         });
         expect(overflow, `Horizontal overflow detected on ${route} at ${vp.name}`).toBe(false);
       }
