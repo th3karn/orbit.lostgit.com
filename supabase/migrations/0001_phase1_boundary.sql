@@ -1,0 +1,4 @@
+-- Orbit Phase 1 Database Boundary Marker
+-- Supabase integration is intentionally disabled during Phase 1 local operation.
+-- All local scanning, storage measurement, and CLI features operate offline without database access.
+-- Schema migrations for user accounts, workspace metadata, and cloud sync will be introduced in Phase 8.

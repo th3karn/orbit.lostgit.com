@@ -1,0 +1,39 @@
+# Orbit Self-Host Reverse Proxy — Linux Single-Server Private Deployment
+# Automatic HTTPS for eligible public domains. Never modifies DNS automatically.
+# Untrusted application previews MUST use a separate registrable domain (never same cookie domain).
+{
+	admin off
+	email {$ORBIT_ACME_EMAIL:ops@example.com}
+}
+
+{$ORBIT_DOMAIN:orbit.example.com} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	request_body {
+		max_size 256MB
+	}
+
+	handle /realtime* {
+		reverse_proxy orbit-realtime-gateway:4102 {
+			flush_interval -1
+		}
+	}
+
+	handle {
+		reverse_proxy orbit-web:3000 {
+			flush_interval -1
+			header_up X-Forwarded-Proto https
+			header_up X-Real-IP {remote_host}
+			header_up X-Request-Id {http.request.uuid}
+		}
+	}
+}

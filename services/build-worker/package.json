@@ -1,0 +1,21 @@
+{
+  "name": "@orbit/build-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts --clean",
+    "dev": "node ./dist/index.js",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src",
+    "test": "vitest run --config ../../vitest.config.mts tests"
+  },
+  "dependencies": {
+    "@orbit/artifact-storage": "workspace:*",
+    "@orbit/build-contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "tsup": "^9.0.0",
+    "typescript": "^5.9.3"
+  }
+}

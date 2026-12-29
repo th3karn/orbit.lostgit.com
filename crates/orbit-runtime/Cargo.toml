@@ -1,0 +1,12 @@
+[package]
+name = "orbit-runtime"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+orbit-contracts = { path = "../orbit-contracts" }
+orbit-platform = { path = "../orbit-platform" }
+serde.workspace = true

@@ -1,0 +1,10 @@
+# Optional override when connecting to an external Supabase instance.
+# Skips local database/auth containers; NEVER silently falls back to hosted orbit.lostgit.com.
+
+services:
+  orbit-web:
+    environment:
+      ORBIT_AUTH_MODE: external-supabase
+      NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:?Set NEXT_PUBLIC_SUPABASE_URL explicitly}
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:?Set NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY explicitly}
+      SUPABASE_SECRET_KEY: ${SUPABASE_SECRET_KEY:?Set SUPABASE_SECRET_KEY explicitly}

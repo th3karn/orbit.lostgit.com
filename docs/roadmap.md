@@ -1,0 +1,19 @@
+# Orbit Development Roadmap
+
+| Phase    | Scope                                                                                      | Status                                                                                                            |
+| -------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| Phase 01 | Foundation, monorepo, core engine, CLI, web, and desktop infrastructure                    | Verified (Core/CLI/Web)                                                                                           |
+| Phase 02 | Advanced physical storage analysis, duplicate content detection, and storage visualization | Verified (Core/CLI/Web)                                                                                           |
+| Phase 03 | Safe cleanup, project hibernation (`sleep`), restoration (`wake`), and quarantine recovery | Verified (CLI/Engine/Web); Native/Desktop Partially Verified                                                      |
+| Phase 04 | Shared dependency management, `pnpm` integration, and migration                            | Verified (CLI/Engine/Web); Native/Desktop Partially Verified                                                      |
+| Phase 05 | Native Rust filesystem acceleration and Win32/POSIX allocation engine                      | Implemented (TS/IPC/Docs Verified); Native Build Blocked (no MSVC `link.exe`)                                     |
+| Phase 06 | Complete Orbit Desktop application with sidecar/native scanner integration                 | Frontend & Config Verified; Native Installer Blocked (`link.exe` / `rustc 1.97`)                                  |
+| Phase 07 | Advanced website, documentation, and developer onboarding                                  | Verified (Single-Domain Web, Simulator, Blog, SEO, Releases API)                                                  |
+| Phase 08 | Supabase database, authentication, and user management                                     | Partially Verified (Code/Schema/Tests/Web Verified; Live Postgres/RLS/OAuth Blocked on host)                      |
+| Phase 09 | GitHub integration and repository management                                               | Partially Verified (Packages/Worker/API/UI/CLI/Tests Verified; Live GitHub App Blocked)                           |
+| Phase 10 | Isolated cloud workspace infrastructure                                                    | Partially Verified (Contracts/Providers/Orchestrator/API/UI/CLI Verified; Docker/gVisor/Postgres Blocked)         |
+| Phase 11 | Browser editor, terminals, and live previews                                               | Partially Verified (Studio Shell/Contracts/Agent/Gateways/Tests Verified; Runtime/Monaco/PTY Blocked)             |
+| Phase 12 | Remote builds and distributed caching                                                      | Partially Verified (Two-Worker Local Cache/Contracts/Storage/UI/CLI Verified; Live R2/Postgres Blocked)           |
+| Phase 13 | Self-hosting and infrastructure packaging                                                  | Partially Verified (Self-Host Engine/CLI/Backup/Restore/Admin UI/Docs Verified; Docker/Postgres/Linux Blocked)    |
+| Phase 14 | Managed cloud subscriptions and billing                                                    | Partially Verified (Billing Engine/Razorpay Test Adapter/API/UI/Docs Verified; Live Sandbox/Postgres Blocked)     |
+| Phase 15 | Security review, benchmarking, release engineering, and public launch                      | HOLD (Audit/Benchmarks/Website/Offline Verified; Root LICENSE Missing; Live Docker/Postgres/MSVC/Sandbox Blocked) |

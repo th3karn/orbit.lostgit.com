@@ -1,0 +1,21 @@
+{
+  "name": "@orbit/workspace-orchestrator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsup src/worker.ts --format esm --dts --clean",
+    "dev": "node ./dist/worker.js",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src",
+    "test": "vitest run --config ../../vitest.config.mts tests"
+  },
+  "dependencies": {
+    "@orbit/cloud-contracts": "workspace:*",
+    "@orbit/runtime-provider": "workspace:*"
+  },
+  "devDependencies": {
+    "tsup": "^9.0.0",
+    "typescript": "^5.9.3"
+  }
+}

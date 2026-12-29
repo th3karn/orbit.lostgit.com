@@ -1,0 +1,14 @@
+node_modules
+dist
+.next
+.turbo
+coverage
+test-results
+playwright-report
+target
+pnpm-lock.yaml
+Cargo.lock
+*.tsbuildinfo
+.env
+.env.*
+!.env.example

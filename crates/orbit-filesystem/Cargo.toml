@@ -1,0 +1,20 @@
+[package]
+name = "orbit-filesystem"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+orbit-contracts = { path = "../orbit-contracts" }
+orbit-platform = { path = "../orbit-platform" }
+serde.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+] }

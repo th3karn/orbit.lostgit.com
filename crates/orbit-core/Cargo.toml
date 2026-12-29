@@ -1,0 +1,18 @@
+[package]
+name = "orbit-core"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+orbit-contracts = { path = "../orbit-contracts" }
+orbit-duplicates = { path = "../orbit-duplicates" }
+orbit-indexer = { path = "../orbit-indexer" }
+orbit-platform = { path = "../orbit-platform" }
+orbit-runtime = { path = "../orbit-runtime" }
+orbit-scanner = { path = "../orbit-scanner" }
+orbit-watcher = { path = "../orbit-watcher" }
+serde.workspace = true
+thiserror.workspace = true

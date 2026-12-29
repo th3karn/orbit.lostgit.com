@@ -1,0 +1,38 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Orbit",
+  "version": "0.6.0",
+  "identifier": "com.lostgit.orbit",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Orbit — LostGit Solutions",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 960,
+        "minHeight": 640,
+        "resizable": true,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "msi", "dmg", "appimage", "deb"],
+    "publisher": "LostGit Solutions",
+    "copyright": "Copyright © 2026 LostGit Solutions",
+    "category": "DeveloperTool",
+    "shortDescription": "Install once. Build everywhere. Local dependency storage intelligence and management.",
+    "longDescription": "Orbit by LostGit Solutions helps JavaScript and TypeScript developers inspect disk consumption, detect duplicate dependencies, hibernate inactive projects, manage shared pnpm stores, and migrate projects safely.",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.png", "icons/icon.ico"]
+  }
+}

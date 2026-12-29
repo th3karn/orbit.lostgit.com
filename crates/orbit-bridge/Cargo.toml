@@ -1,0 +1,13 @@
+[package]
+name = "orbit-bridge"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+orbit-contracts = { path = "../orbit-contracts" }
+orbit-core = { path = "../orbit-core" }
+serde.workspace = true
+serde_json.workspace = true

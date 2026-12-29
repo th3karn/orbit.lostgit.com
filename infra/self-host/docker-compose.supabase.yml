@@ -1,0 +1,63 @@
+# Optional local Supabase-backed stack (PostgreSQL 15 + Auth + PostgREST + Storage + Realtime)
+# Provenance: Supabase self-hosting reference images (pinned versions; add @sha256 digests per release).
+# Never publishes PostgreSQL directly to public interfaces.
+
+services:
+  supabase-db:
+    image: supabase/postgres:15.8.1.060
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-orbit}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD via pnpm selfhost:init}
+    volumes:
+      - orbit_postgres_data:/var/lib/postgresql/data
+      - ../../supabase/migrations:/docker-entrypoint-initdb.d:ro
+    networks:
+      - orbit_private
+    mem_limit: 1024m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-orbit}"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  supabase-auth:
+    image: supabase/gotrue:v2.170.0
+    restart: unless-stopped
+    depends_on:
+      supabase-db:
+        condition: service_healthy
+    environment:
+      GOTRUE_API_HOST: "0.0.0.0"
+      GOTRUE_API_PORT: "9999"
+      API_EXTERNAL_URL: ${ORBIT_BASE_URL:-http://127.0.0.1:8080}
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@supabase-db:5432/${POSTGRES_DB:-orbit}?search_path=auth
+      GOTRUE_SITE_URL: ${ORBIT_BASE_URL:-http://127.0.0.1:8080}
+      GOTRUE_JWT_SECRET: ${ORBIT_JWT_SECRET:?Set ORBIT_JWT_SECRET via pnpm selfhost:init}
+      GOTRUE_DISABLE_SIGNUP: "true"
+    networks:
+      - orbit_private
+
+  supabase-rest:
+    image: postgrest/postgrest:v12.2.8
+    restart: unless-stopped
+    depends_on:
+      supabase-db:
+        condition: service_healthy
+    environment:
+      PGRST_DB_URI: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@supabase-db:5432/${POSTGRES_DB:-orbit}
+      PGRST_DB_SCHEMAS: public,storage
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: ${ORBIT_JWT_SECRET:?Set ORBIT_JWT_SECRET via pnpm selfhost:init}
+    networks:
+      - orbit_private
+
+volumes:
+  orbit_postgres_data:

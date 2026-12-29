@@ -1,0 +1,25 @@
+# Exclude secrets, local state, build outputs, host dependencies, and test fixtures
+.git
+.env
+.env.*
+!.env.example
+!.env.selfhost.example
+**/*.key
+**/*.pem
+**/node_modules
+**/.next
+**/dist
+**/target
+**/coverage
+**/.turbo
+**/playwright-report
+**/test-results
+**/.orbit-selfhost
+**/backups
+**/*.orbit.enc
+**/*.sqlite
+**/*.sqlite-wal
+**/*.sqlite-shm
+docs/
+benchmarks/
+tests/

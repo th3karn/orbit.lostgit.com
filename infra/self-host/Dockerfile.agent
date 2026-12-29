@@ -1,0 +1,24 @@
+# Orbit Workspace Agent — Contained Studio File Service (non-root)
+FROM node:22.14.0-bookworm-slim AS base
+ENV PNPM_HOME="/pnpm"
+ENV PATH="$PNPM_HOME:$PATH"
+RUN corepack enable && corepack prepare pnpm@12.31.0 --activate
+
+FROM base AS builder
+WORKDIR /app
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json tsconfig.base.json ./
+COPY packages/studio-contracts ./packages/studio-contracts
+COPY services/workspace-agent ./services/workspace-agent
+RUN pnpm install --frozen-lockfile --filter @orbit/workspace-agent...
+RUN pnpm --filter @orbit/workspace-agent... build
+
+FROM node:22.14.0-bookworm-slim AS runner
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --from=builder --chown=node:node /app/package.json ./package.json
+COPY --from=builder --chown=node:node /app/node_modules ./node_modules
+COPY --from=builder --chown=node:node /app/packages/studio-contracts ./packages/studio-contracts
+COPY --from=builder --chown=node:node /app/services/workspace-agent ./services/workspace-agent
+
+USER node
+CMD ["node", "services/workspace-agent/dist/index.js"]

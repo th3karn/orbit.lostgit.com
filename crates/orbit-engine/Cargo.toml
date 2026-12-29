@@ -1,0 +1,17 @@
+[package]
+name = "orbit-engine"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "orbit-engine"
+path = "src/main.rs"
+
+[dependencies]
+orbit-bridge = { path = "../orbit-bridge" }
+orbit-contracts = { path = "../orbit-contracts" }
+orbit-core = { path = "../orbit-core" }
+serde_json.workspace = true

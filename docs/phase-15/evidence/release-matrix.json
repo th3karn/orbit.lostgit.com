@@ -1,0 +1,93 @@
+{
+  "candidateId": "cand_fbd0d1fc5276",
+  "proposedVersion": "1.0.0-beta.1",
+  "generatedAt": "2026-12-29T12:04:37.794Z",
+  "platform": "win32-x64 (10.0.26300)",
+  "nodeVersion": "v26.7.0",
+  "overallDecision": "HOLD",
+  "targets": [
+    {
+      "target": "Orbit Core",
+      "decision": "HOLD",
+      "reason": "Missing root LICENSE file — maintainer must select license before public release.",
+      "requiredGates": {
+        "tests": "PASS",
+        "storageBenchmarkOffline": "PASS",
+        "licenseFile": "FAIL"
+      }
+    },
+    {
+      "target": "Orbit CLI",
+      "decision": "HOLD",
+      "reason": "Root LICENSE file missing; native binary build blocked by MSVC link.exe.",
+      "requiredGates": {
+        "build": "PASS",
+        "offlineOperation": "PASS",
+        "licenseFile": "FAIL",
+        "nativeEngineBinary": "BLOCKED"
+      }
+    },
+    {
+      "target": "Orbit Desktop",
+      "decision": "BLOCKED",
+      "reason": "Vite frontend passes; Tauri native binary/installer blocked (MSVC link.exe & signing keys absent).",
+      "requiredGates": {
+        "frontendBuild": "PASS",
+        "nativeTauriBuild": "BLOCKED",
+        "codeSigning": "BLOCKED"
+      }
+    },
+    {
+      "target": "Orbit Website",
+      "decision": "READY FOR REVIEW",
+      "reason": "Next.js 16.5.3 production build (176/176 static pages) and Playwright E2E (12/12) pass.",
+      "requiredGates": {
+        "lint": "PASS",
+        "typecheck": "PASS",
+        "productionBuild": "PASS",
+        "playwrightE2E": "PASS"
+      }
+    },
+    {
+      "target": "Orbit Cloud",
+      "decision": "BLOCKED",
+      "reason": "Contracts & local two-worker cache pass; live Docker/gVisor, Postgres RLS & R2 unavailable on host.",
+      "requiredGates": {
+        "contractsAndLocalCache": "PASS",
+        "livePostgresRls": "BLOCKED",
+        "liveIsolationRuntime": "BLOCKED",
+        "liveR2Storage": "BLOCKED"
+      }
+    },
+    {
+      "target": "Orbit Studio",
+      "decision": "BLOCKED",
+      "reason": "Shell, agent, tokens & conflict safety pass; live container PTY/preview origin blocked without Docker.",
+      "requiredGates": {
+        "shellAndFileAgent": "PASS",
+        "liveTerminalAndPreview": "BLOCKED"
+      }
+    },
+    {
+      "target": "Orbit Billing",
+      "decision": "BLOCKED",
+      "reason": "Offline atomic metering/HMAC/reconcile pass; live Postgres concurrency & Razorpay sandbox blocked.",
+      "requiredGates": {
+        "offlineAcceptanceMatrix": "PASS",
+        "livePostgresConcurrency": "BLOCKED",
+        "liveRazorpaySandbox": "BLOCKED",
+        "commercialApproval": "BLOCKED"
+      }
+    },
+    {
+      "target": "Orbit Self-Hosted",
+      "decision": "BLOCKED",
+      "reason": "Engine, AES-256-GCM backup/restore, CLI & admin UI pass; live Docker Compose & Linux VPS blocked.",
+      "requiredGates": {
+        "offlineEngineAndRecovery": "PASS",
+        "liveDockerCompose": "BLOCKED",
+        "liveLinuxVps": "BLOCKED"
+      }
+    }
+  ]
+}

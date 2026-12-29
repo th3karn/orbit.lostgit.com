@@ -1,0 +1,35 @@
+# Orbit Self-Host Reverse Proxy — Local Development (Loopback HTTP only)
+# Supports WebSocket upgrades, streamed logs, and large artifact transfers.
+{
+	auto_https off
+	admin off
+}
+
+:8080 {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	request_body {
+		max_size 256MB
+	}
+
+	handle /realtime* {
+		reverse_proxy orbit-realtime-gateway:4102 {
+			flush_interval -1
+		}
+	}
+
+	handle {
+		reverse_proxy orbit-web:3000 {
+			flush_interval -1
+			header_up X-Forwarded-Proto http
+			header_up X-Request-Id {http.request.uuid}
+		}
+	}
+}

@@ -1,0 +1,19 @@
+# Linux single-server private deployment override
+# Public registration and untrusted workload execution stay disabled by default.
+
+services:
+  orbit-proxy:
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      ORBIT_DOMAIN: ${ORBIT_DOMAIN:-orbit.example.com}
+      ORBIT_ACME_EMAIL: ${ORBIT_ACME_EMAIL:-ops@example.com}
+    volumes:
+      - ./Caddyfile.prod:/etc/caddy/Caddyfile:ro
+
+  orbit-web:
+    environment:
+      ORBIT_SELFHOST_MODE: single-server
+      ORBIT_PUBLIC_REGISTRATION_ENABLED: "false"
+      ORBIT_UNTRUSTED_EXECUTION_ENABLED: "false"

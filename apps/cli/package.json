@@ -1,0 +1,52 @@
+{
+  "name": "@orbit/cli",
+  "version": "0.5.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "orbit": "./dist/bin.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsup src/index.ts src/bin.ts --format esm --dts --clean --external node:sqlite --external sql.js",
+    "dev": "tsup src/index.ts src/bin.ts --format esm --watch",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src",
+    "test": "vitest run --config ../../vitest.config.mts tests"
+  },
+  "dependencies": {
+    "@orbit/auth": "workspace:*",
+    "@orbit/build-contracts": "workspace:*",
+    "@orbit/cleanup": "workspace:*",
+    "@orbit/cloud-contracts": "workspace:*",
+    "@orbit/config": "workspace:*",
+    "@orbit/core": "workspace:*",
+    "@orbit/dependencies": "workspace:*",
+    "@orbit/duplicates": "workspace:*",
+    "@orbit/github": "workspace:*",
+    "@orbit/indexer": "workspace:*",
+    "@orbit/insights": "workspace:*",
+    "@orbit/lifecycle": "workspace:*",
+    "@orbit/logger": "workspace:*",
+    "@orbit/native-engine": "workspace:*",
+    "@orbit/policies": "workspace:*",
+    "@orbit/recovery": "workspace:*",
+    "@orbit/reports": "workspace:*",
+    "@orbit/storage": "workspace:*",
+    "@orbit/types": "workspace:*",
+    "cli-table3": "^0.6.5",
+    "commander": "^15.1.0",
+    "picocolors": "^1.1.1"
+  },
+  "devDependencies": {
+    "tsup": "^9.0.0",
+    "typescript": "^5.9.3"
+  }
+}

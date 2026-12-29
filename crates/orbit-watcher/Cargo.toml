@@ -1,0 +1,11 @@
+[package]
+name = "orbit-watcher"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+orbit-contracts = { path = "../orbit-contracts" }
+serde.workspace = true

@@ -1,0 +1,31 @@
+{
+  "name": "@orbit/indexer",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts --clean --external node:sqlite --external sql.js",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src",
+    "test": "vitest run --config ../../vitest.config.mts tests"
+  },
+  "dependencies": {
+    "@orbit/config": "workspace:*",
+    "@orbit/logger": "workspace:*",
+    "@orbit/types": "workspace:*",
+    "sql.js": "^1.17.0"
+  },
+  "devDependencies": {
+    "@types/sql.js": "^1.16.1",
+    "tsup": "^9.0.0",
+    "typescript": "^5.9.3"
+  }
+}

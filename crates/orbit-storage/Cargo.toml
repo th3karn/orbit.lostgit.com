@@ -1,0 +1,12 @@
+[package]
+name = "orbit-storage"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+orbit-contracts = { path = "../orbit-contracts" }
+orbit-filesystem = { path = "../orbit-filesystem" }
+serde.workspace = true

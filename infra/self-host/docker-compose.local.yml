@@ -1,0 +1,15 @@
+# Local development override (Windows Docker Desktop / WSL2 & Linux)
+# All published endpoints bind strictly to 127.0.0.1 loopback.
+
+services:
+  orbit-proxy:
+    ports:
+      - "127.0.0.1:${ORBIT_PROXY_HTTP_PORT:-8080}:8080"
+    volumes:
+      - ./Caddyfile.local:/etc/caddy/Caddyfile:ro
+
+  orbit-web:
+    ports:
+      - "127.0.0.1:${ORBIT_WEB_PORT:-3000}:3000"
+    environment:
+      ORBIT_SELFHOST_MODE: local-dev

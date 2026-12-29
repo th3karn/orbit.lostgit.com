@@ -1,0 +1,27 @@
+# Orbit Phase 10 — Local Development Reference Compose (NOT for hostile multi-tenant production)
+# Binds strictly to 127.0.0.1. Workload containers NEVER mount the Docker socket or host home directories.
+
+services:
+  orbit-workspace-fixture:
+    image: node:22-bookworm-slim
+    container_name: orbit-dev-fixture
+    user: "1000:1000"
+    read_only: true
+    privileged: false
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    cpus: "1.0"
+    mem_limit: "2048m"
+    pids_limit: 256
+    network_mode: "none"
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=128m
+    volumes:
+      - orbit_dev_workspace_data:/workspace
+    command: ["node", "-e", "setInterval(() => {}, 1 << 30)"]
+
+volumes:
+  orbit_dev_workspace_data:
+    name: orbit_dev_workspace_data

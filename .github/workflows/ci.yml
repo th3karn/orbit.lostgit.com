@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Format, Lint, Typecheck & Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.31.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Format check
+        run: pnpm format:check
+      - name: Lint
+        run: pnpm lint
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Build CLI and packages
+        run: pnpm build:cli
+      - name: Build Web
+        run: pnpm build:web
+      - name: Build Desktop Frontend
+        run: pnpm build:desktop:frontend
+
+  unit-and-integration:
+    name: Cross-Platform Unit & Integration Tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.31.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build CLI and packages
+        run: pnpm build:cli
+      - name: Run unit and integration tests
+        run: pnpm test
+
+  browser-e2e:
+    name: Playwright Browser & Responsive Verification
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.31.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install Chromium
+        run: pnpm exec playwright install chromium --with-deps
+      - name: Build web
+        run: pnpm build:web
+      - name: Run Playwright E2E
+        run: pnpm test:e2e
+
+  rust-checks:
+    name: Rust Fmt, Check, Clippy & Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Check Rust formatting
+        run: cargo fmt --all --check
+      - name: Check Rust workspace libraries and native engine
+        run: cargo check -p orbit-contracts -p orbit-platform -p orbit-filesystem -p orbit-scanner -p orbit-storage -p orbit-duplicates -p orbit-indexer -p orbit-runtime -p orbit-watcher -p orbit-core -p orbit-bridge -p orbit-engine
+      - name: Clippy lints
+        run: cargo clippy -p orbit-contracts -p orbit-platform -p orbit-filesystem -p orbit-scanner -p orbit-storage -p orbit-duplicates -p orbit-indexer -p orbit-runtime -p orbit-watcher -p orbit-core -p orbit-bridge -p orbit-engine --all-targets -- -D warnings
+      - name: Run Rust unit tests
+        run: cargo test -p orbit-contracts -p orbit-platform -p orbit-filesystem -p orbit-scanner -p orbit-storage -p orbit-duplicates -p orbit-indexer -p orbit-runtime -p orbit-watcher -p orbit-core -p orbit-bridge -p orbit-engine

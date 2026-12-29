@@ -1,0 +1,59 @@
+:root {
+  --orbit-bg: #ffffff;
+  --orbit-sidebar: #f8f8fa;
+  --orbit-surface: #f4f4f5;
+  --orbit-elevated: #ffffff;
+  --orbit-fg: #09090b;
+  --orbit-fg-muted: #52525b;
+  --orbit-fg-subtle: #71717a;
+  --orbit-border: #e4e4e7;
+  --orbit-border-subtle: #ececf0;
+  --orbit-accent: #7c3aed;
+  --orbit-accent-hover: #6d28d9;
+  --orbit-accent-fg: #ffffff;
+  --orbit-success: #16a34a;
+  --orbit-warning: #d97706;
+  --orbit-error: #dc2626;
+  --orbit-info: #2563eb;
+  --orbit-code-bg: #f4f4f5;
+}
+
+.dark {
+  --orbit-bg: #09090b;
+  --orbit-sidebar: #0d0d10;
+  --orbit-surface: #111114;
+  --orbit-elevated: #18181b;
+  --orbit-fg: #fafafa;
+  --orbit-fg-muted: #a1a1aa;
+  --orbit-fg-subtle: #85858f;
+  --orbit-border: #27272a;
+  --orbit-border-subtle: #202024;
+  --orbit-accent: #8b5cf6;
+  --orbit-accent-hover: #7c3aed;
+  --orbit-accent-fg: #fafafa;
+  --orbit-success: #22c55e;
+  --orbit-warning: #f59e0b;
+  --orbit-error: #ef4444;
+  --orbit-info: #3b82f6;
+  --orbit-code-bg: #111114;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--orbit-bg);
+    color: var(--orbit-fg);
+    border-color: var(--orbit-border);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

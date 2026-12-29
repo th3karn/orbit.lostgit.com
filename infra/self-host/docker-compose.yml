@@ -1,0 +1,153 @@
+# Orbit by LostGit Solutions — Phase 13 Base Self-Host Docker Compose
+# Combine with:
+#   - docker-compose.local.yml (Windows Docker Desktop/WSL2 & Linux loopback dev)
+#   - docker-compose.linux.yml (Linux single-server private deployment)
+#   - docker-compose.supabase.yml (Optional self-hosted Supabase services)
+#   - docker-compose.external-supabase.yml (Optional external Supabase override)
+#
+# SECURITY:
+#   - Zero Docker socket mounts inside web, agent, proxy, or worker containers.
+#   - Database, object storage admin, and worker ports stay strictly on private network.
+#   - Untrusted workload execution and public signup remain disabled by default.
+
+name: ${ORBIT_INSTALLATION_ID:-orbit-selfhost}
+
+services:
+  orbit-proxy:
+    image: caddy:2.9.1-alpine
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    depends_on:
+      orbit-web:
+        condition: service_healthy
+    networks:
+      - orbit_public
+      - orbit_private
+    volumes:
+      - orbit_proxy_data:/data
+      - orbit_proxy_config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  orbit-web:
+    build:
+      context: ../..
+      dockerfile: infra/self-host/Dockerfile.web
+      args:
+        NEXT_PUBLIC_SITE_URL: ${ORBIT_BASE_URL:-http://127.0.0.1:8080}
+        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-}
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:-}
+    user: "1000:1000"
+    restart: unless-stopped
+    read_only: false
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_SITE_URL: ${ORBIT_BASE_URL:-http://127.0.0.1:8080}
+      ORBIT_LOCAL_ONLY: ${ORBIT_LOCAL_ONLY:-false}
+      ORBIT_PUBLIC_REGISTRATION_ENABLED: ${ORBIT_PUBLIC_REGISTRATION_ENABLED:-false}
+      ORBIT_UNTRUSTED_EXECUTION_ENABLED: ${ORBIT_UNTRUSTED_EXECUTION_ENABLED:-false}
+      ORBIT_OBJECT_STORAGE_DIR: /var/lib/orbit/objects
+    volumes:
+      - orbit_object_storage:/var/lib/orbit/objects:ro
+    networks:
+      - orbit_private
+    mem_limit: 1024m
+    cpus: "1.5"
+    stop_grace_period: 15s
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/v1/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  orbit-workspace-agent:
+    build:
+      context: ../..
+      dockerfile: infra/self-host/Dockerfile.agent
+    user: "1000:1000"
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    volumes:
+      - orbit_studio_workspaces:/var/lib/orbit/workspaces
+    networks:
+      - orbit_private
+    mem_limit: 512m
+    cpus: "1.0"
+    stop_grace_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  orbit-build-worker:
+    build:
+      context: ../..
+      dockerfile: infra/self-host/Dockerfile.worker
+    user: "1000:1000"
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      NODE_ENV: production
+      ORBIT_OBJECT_STORAGE_DIR: /var/lib/orbit/objects
+      ORBIT_CACHE_BUDGET_BYTES: ${ORBIT_CACHE_BUDGET_BYTES:-2147483648}
+      ORBIT_WORKER_GRACE_PERIOD_MS: ${ORBIT_WORKER_GRACE_PERIOD_MS:-15000}
+    volumes:
+      - orbit_object_storage:/var/lib/orbit/objects
+      - orbit_dependency_cache:/var/lib/orbit/cache/deps
+      - orbit_build_cache:/var/lib/orbit/cache/builds
+    networks:
+      - orbit_private
+    mem_limit: 2048m
+    cpus: "2.0"
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  orbit_public:
+    driver: bridge
+  orbit_private:
+    driver: bridge
+    internal: true
+
+volumes:
+  orbit_proxy_data:
+  orbit_proxy_config:
+  orbit_object_storage:
+  orbit_studio_workspaces:
+  orbit_dependency_cache:
+  orbit_build_cache:
