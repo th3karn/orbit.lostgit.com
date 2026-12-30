@@ -17,9 +17,14 @@ import {
 } from "../src/index.js";
 import {
   buildInstallationTokenCacheKey,
+  exchangeGitHubOAuthCode,
+  generateOAuthStateNonce,
   getScopedInstallationToken,
   invalidateInstallationTokenCacheForPrefix,
+  persistWebhookDeliveryAndEnqueue,
+  validateAndConsumeOAuthState,
   verifyGitHubWebhookSignature,
+  verifyUserOwnsInstallation,
 } from "../src/server.js";
 
 describe("@orbit/github env resolution & secret protection", () => {
@@ -53,6 +58,190 @@ describe("@orbit/github env resolution & secret protection", () => {
     expect(isSensitiveRepoFilePath(".env.production")).toBe(true);
     expect(isSensitiveRepoFilePath(".env.example")).toBe(false);
     expect(isSensitiveRepoFilePath("keys/server.pem")).toBe(true);
+  });
+});
+
+describe("@orbit/github OAuth state, code exchange, ownership & durable webhook persistence", () => {
+  it("validates single-use OAuth state and rejects invalid, expired, cross-user, and replayed tokens", async () => {
+    const nonce = generateOAuthStateNonce();
+    let consumedAt: string | null = null;
+    const baseRecord = {
+      stateHash: nonce.hashHex,
+      userId: "user-1",
+      operation: "connect_account" as const,
+      organizationId: null,
+      returnTo: "/app/github",
+      expiresAtIso: new Date(10_000).toISOString(),
+      consumedAtIso: null as string | null,
+    };
+    const store = {
+      async findByHash(hash: string) {
+        if (hash !== nonce.hashHex) return null;
+        return { ...baseRecord, consumedAtIso: consumedAt };
+      },
+      async consumeAtomically(hash: string, at: string) {
+        if (hash !== nonce.hashHex || consumedAt !== null) return false;
+        consumedAt = at;
+        return true;
+      },
+    };
+
+    const invalid = await validateAndConsumeOAuthState({
+      rawState: "wrong_state_value_123456",
+      expectedUserId: "user-1",
+      store,
+      nowMs: 5_000,
+    });
+    expect(invalid.ok).toBe(false);
+    if (!invalid.ok) expect(invalid.code).toBe("INVALID_STATE");
+
+    const wrongUser = await validateAndConsumeOAuthState({
+      rawState: nonce.raw,
+      expectedUserId: "user-2",
+      store,
+      nowMs: 5_000,
+    });
+    expect(wrongUser.ok).toBe(false);
+    if (!wrongUser.ok) expect(wrongUser.code).toBe("USER_MISMATCH");
+
+    const expired = await validateAndConsumeOAuthState({
+      rawState: nonce.raw,
+      expectedUserId: "user-1",
+      store,
+      nowMs: 20_000,
+    });
+    expect(expired.ok).toBe(false);
+    if (!expired.ok) expect(expired.code).toBe("EXPIRED_STATE");
+
+    const ok = await validateAndConsumeOAuthState({
+      rawState: nonce.raw,
+      expectedUserId: "user-1",
+      store,
+      nowMs: 5_000,
+    });
+    expect(ok.ok).toBe(true);
+
+    // Replay must be rejected!
+    const replay = await validateAndConsumeOAuthState({
+      rawState: nonce.raw,
+      expectedUserId: "user-1",
+      store,
+      nowMs: 5_500,
+    });
+    expect(replay.ok).toBe(false);
+    if (!replay.ok) expect(replay.code).toBe("ALREADY_CONSUMED");
+  });
+
+  it("exchanges OAuth code securely and verifies installation ownership against GitHub API", async () => {
+    const exchanged = await exchangeGitHubOAuthCode({
+      code: "code_abc",
+      clientId: "cid_1",
+      clientSecret: "csec_1",
+      redirectUri: "https://orbit.lostgit.com/github/callback",
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ access_token: "ghu_tok", token_type: "bearer", scope: "" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    });
+    expect(exchanged.ok).toBe(true);
+
+    const badExchange = await exchangeGitHubOAuthCode({
+      code: "bad",
+      clientId: "cid_1",
+      clientSecret: "csec_1",
+      redirectUri: "https://orbit.lostgit.com/github/callback",
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            error: "bad_verification_code",
+            error_description: "token ghp_secret1234567890",
+          }),
+          { status: 200 },
+        ),
+    });
+    expect(badExchange.ok).toBe(false);
+    if (!badExchange.ok) expect(badExchange.error).not.toContain("ghp_secret");
+
+    const owned = await verifyUserOwnsInstallation({
+      userAccessToken: "ghu_tok",
+      installationId: 42,
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({ installations: [{ id: 42, account: { login: "lostgit" } }] }),
+          { status: 200 },
+        ),
+    });
+    expect(owned.verified).toBe(true);
+    expect(owned.accountLogin).toBe("lostgit");
+
+    const unowned = await verifyUserOwnsInstallation({
+      userAccessToken: "ghu_tok",
+      installationId: 999,
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({ installations: [{ id: 42, account: { login: "lostgit" } }] }),
+          { status: 200 },
+        ),
+    });
+    expect(unowned.verified).toBe(false);
+  });
+
+  it("deduplicates webhook deliveries and reports persistence failures honestly", async () => {
+    const seen = new Set<string>();
+    const store = {
+      async insertDeliveryAndEnqueueJob(rec: { deliveryId: string }) {
+        if (seen.has(rec.deliveryId)) return "duplicate" as const;
+        seen.add(rec.deliveryId);
+        return "inserted" as const;
+      },
+    };
+
+    const first = await persistWebhookDeliveryAndEnqueue({
+      deliveryId: "deliv-1",
+      eventName: "push",
+      action: null,
+      githubInstallationId: 42,
+      githubRepositoryId: 7,
+      store,
+    });
+    expect(first.ok).toBe(true);
+    if (first.ok) {
+      expect(first.duplicate).toBe(false);
+      expect(first.queued).toBe(true);
+      expect(first.jobType).toBe("BRANCH_REFRESH");
+    }
+
+    const dup = await persistWebhookDeliveryAndEnqueue({
+      deliveryId: "deliv-1",
+      eventName: "push",
+      action: null,
+      githubInstallationId: 42,
+      githubRepositoryId: 7,
+      store,
+    });
+    expect(dup.ok).toBe(true);
+    if (dup.ok) {
+      expect(dup.duplicate).toBe(true);
+      expect(dup.queued).toBe(false);
+    }
+
+    const failed = await persistWebhookDeliveryAndEnqueue({
+      deliveryId: "deliv-2",
+      eventName: "installation",
+      action: "deleted",
+      githubInstallationId: 42,
+      githubRepositoryId: null,
+      store: {
+        async insertDeliveryAndEnqueueJob() {
+          throw new Error("DB down");
+        },
+      },
+    });
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) {
+      expect(failed.code).toBe("PERSISTENCE_FAILED");
+    }
   });
 });
 

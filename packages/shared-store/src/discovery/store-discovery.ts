@@ -109,18 +109,37 @@ export interface DiscoverStoreOptions {
   maxStoreFiles?: number | undefined;
 }
 
+export interface DiscoverStoreDetailedResult {
+  readonly store: PackageStore | null;
+  readonly executablePath: string | null;
+  readonly invocationKind: string;
+  readonly versionExitCode: number | null;
+  readonly storePathExitCode: number | null;
+  readonly stderr: string;
+  readonly failureReason: string | null;
+}
+
 /**
- * Discovers the active pnpm content-addressable store path via `pnpm store path`
- * (or explicit `explicitStoreDir`) without modifying global pnpm configuration or
- * assuming internal pnpm directory layouts.
+ * Detailed variant of `discoverPnpmStore` returning structured diagnostics
+ * (subprocess exit codes, sanitized stderr, resolved executable, and failure reason).
  */
-export async function discoverPnpmStore(
+export async function discoverPnpmStoreDetailed(
   options: DiscoverStoreOptions,
-): Promise<PackageStore | null> {
+): Promise<DiscoverStoreDetailedResult> {
   const versionInfo = await probeBackendVersion("pnpm", options.cwd);
   const resolved = await resolveTrustedBackendExecutable("pnpm");
   if (!resolved || !versionInfo.available) {
-    return null;
+    return {
+      store: null,
+      executablePath: resolved?.executable ?? versionInfo.executablePath,
+      invocationKind: resolved?.invocationKind ?? versionInfo.invocationKind,
+      versionExitCode: versionInfo.available ? 0 : null,
+      storePathExitCode: null,
+      stderr: versionInfo.error ?? "",
+      failureReason: !resolved
+        ? "Trusted global pnpm executable not found (project-local node_modules/.bin is blocked)."
+        : `pnpm --version failed: ${versionInfo.error ?? "unknown error"}`,
+    };
   }
 
   const env = buildSanitizedSubprocessEnv({
@@ -141,12 +160,27 @@ export async function discoverPnpmStore(
     timeoutMs: 15_000,
   });
 
+  const stdoutLines = pathRes.stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith("WARN") && !line.startsWith("!"));
+
   const discoveredRaw =
     pathRes.exitCode === 0
-      ? (pathRes.stdout.trim().split(/\r?\n/).pop()?.trim() ?? options.explicitStoreDir ?? "")
+      ? (stdoutLines.at(-1) ?? options.explicitStoreDir ?? "")
       : (options.explicitStoreDir ?? "");
 
-  if (!discoveredRaw) return null;
+  if (!discoveredRaw) {
+    return {
+      store: null,
+      executablePath: resolved.executable,
+      invocationKind: resolved.invocationKind,
+      versionExitCode: 0,
+      storePathExitCode: pathRes.exitCode,
+      stderr: pathRes.stderr.trim().slice(0, 500),
+      failureReason: `pnpm store path exited with code ${pathRes.exitCode} and returned no path.`,
+    };
+  }
 
   const storePath = path.resolve(discoveredRaw);
   const exists = await existsDir(storePath);
@@ -159,6 +193,11 @@ export async function discoverPnpmStore(
   });
 
   const diagnostics: string[] = [];
+  if (pathRes.exitCode !== 0) {
+    diagnostics.push(
+      `pnpm store path exited with code ${pathRes.exitCode}: ${(pathRes.stderr || pathRes.stdout).trim().slice(0, 300)}`,
+    );
+  }
   let readable = false;
   let writable = false;
   let storeStatusExitCode: number | null = null;
@@ -223,26 +262,46 @@ export async function discoverPnpmStore(
   const storeId = `store_${crypto.createHash("sha256").update(`pnpm:${canonicalPath.toLowerCase()}`).digest("hex").slice(0, 14)}`;
 
   return {
-    identity: {
-      storeId,
-      backend: "pnpm",
-      storePath,
-      canonicalPath,
-      volumeId: storeStat.volumeId,
+    store: {
+      identity: {
+        storeId,
+        backend: "pnpm",
+        storePath,
+        canonicalPath,
+        volumeId: storeStat.volumeId,
+      },
+      exists,
+      packageManagerVersion: versionInfo.version,
+      volume,
+      health: {
+        status: healthStatus,
+        readable,
+        writable,
+        storeStatusExitCode,
+        diagnostics,
+      },
+      usage,
+      associatedProjectIds: [],
+      crossVolumeProjectPaths: [],
+      discoveredAt: new Date().toISOString(),
     },
-    exists,
-    packageManagerVersion: versionInfo.version,
-    volume,
-    health: {
-      status: healthStatus,
-      readable,
-      writable,
-      storeStatusExitCode,
-      diagnostics,
-    },
-    usage,
-    associatedProjectIds: [],
-    crossVolumeProjectPaths: [],
-    discoveredAt: new Date().toISOString(),
+    executablePath: resolved.executable,
+    invocationKind: resolved.invocationKind,
+    versionExitCode: 0,
+    storePathExitCode: pathRes.exitCode,
+    stderr: pathRes.stderr.trim().slice(0, 500),
+    failureReason: null,
   };
+}
+
+/**
+ * Discovers the active pnpm content-addressable store path via `pnpm store path`
+ * (or explicit `explicitStoreDir`) without modifying global pnpm configuration or
+ * assuming internal pnpm directory layouts.
+ */
+export async function discoverPnpmStore(
+  options: DiscoverStoreOptions,
+): Promise<PackageStore | null> {
+  const result = await discoverPnpmStoreDetailed(options);
+  return result.store;
 }

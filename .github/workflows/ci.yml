@@ -51,6 +51,7 @@ jobs:
       - uses: pnpm/action-setup@v4
         with:
           version: 12.31.0
+          dest: ${{ runner.temp }}/orbit-pnpm
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -61,6 +62,10 @@ jobs:
         run: pnpm --filter "./packages/**" run build
       - name: Build CLI and packages
         run: pnpm build:cli
+      # Expose the dedicated action installation root, never project-local .bin shims.
+      - name: Expose trusted pnpm installation root
+        shell: bash
+        run: echo "$RUNNER_TEMP/orbit-pnpm" >> "$GITHUB_PATH"
       - name: Run unit and integration tests
         run: pnpm test
 

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   detectVolumeCapabilities,
   discoverPnpmStore,
+  discoverPnpmStoreDetailed,
   measureDependencySharing,
 } from "../src/index.js";
 
@@ -91,13 +92,18 @@ describe("@orbit/shared-store capabilities, discovery, and hard-link sharing", (
     await fs.mkdir(storeDir, { recursive: true });
     const canonicalStoreBase = await fs.realpath(storeDir).catch(() => storeDir);
 
-    const discovered = await discoverPnpmStore({
+    const detailed = await discoverPnpmStoreDetailed({
       cwd: root,
       explicitStoreDir: storeDir,
       allowMutationProbe: false,
       measureUsage: true,
     });
-    expect(discovered).not.toBeNull();
+    expect(
+      detailed.store,
+      `pnpm store discovery failed (exe=${detailed.executablePath}, kind=${detailed.invocationKind}, verExit=${detailed.versionExitCode}, pathExit=${detailed.storePathExitCode}, reason=${detailed.failureReason}, stderr=${detailed.stderr})`,
+    ).not.toBeNull();
+    expect(detailed.versionExitCode).toBe(0);
+    const discovered = detailed.store;
     expect(discovered?.identity.backend).toBe("pnpm");
     const discoveredNorm = (discovered?.identity.canonicalPath ?? "").toLowerCase();
     const baseNorm = canonicalStoreBase.toLowerCase();

@@ -1,12 +1,14 @@
 import { PHASE9_WEBHOOK_EVENT_SET } from "@orbit/github";
 import { createRequestId } from "@/server/api-context";
 import { getGitHubServerConfig, githubErrorResponse, githubJsonOk } from "@/server/github/config";
+import { createOrbitAdminClient } from "@/lib/supabase/admin";
 
 const MAX_WEBHOOK_BYTES = 2 * 1024 * 1024; // 2 MiB guard
 
 /**
  * Dedicated GitHub App Webhook Receiver.
- * Reads the RAW unmodified body first and validates X-Hub-Signature-256 via @octokit/webhooks-methods.
+ * Reads the RAW unmodified body first, validates X-Hub-Signature-256 via @octokit/webhooks-methods,
+ * and returns 503 honestly whenever durable persistence is unavailable or fails.
  */
 export async function POST(request: Request) {
   const requestId = createRequestId(request);
@@ -41,7 +43,8 @@ export async function POST(request: Request) {
     );
   }
 
-  const { verifyGitHubWebhookSignature } = await import("@orbit/github/server");
+  const { verifyGitHubWebhookSignature, persistWebhookDeliveryAndEnqueue } =
+    await import("@orbit/github/server");
   const valid = await verifyGitHubWebhookSignature({
     rawBody,
     signature256: signature,
@@ -76,19 +79,107 @@ export async function POST(request: Request) {
   }
 
   const action = typeof parsed["action"] === "string" ? parsed["action"] : null;
+  const instObj = parsed["installation"] as { id?: unknown } | undefined;
+  const repoObj = parsed["repository"] as { id?: unknown } | undefined;
+  const githubInstallationId = typeof instObj?.id === "number" ? instObj.id : null;
+  const githubRepositoryId = typeof repoObj?.id === "number" ? repoObj.id : null;
 
-  // Durable delivery persistence + job enqueue executes in orbit_private.github_webhook_deliveries / github_sync_jobs
-  // once migration 0007 and Supabase admin credentials are active. Respond quickly inside GitHub's 10s deadline.
+  const admin = createOrbitAdminClient();
+  if (!admin) {
+    // Return 503 honestly so GitHub retries later — NEVER report queued:true when nothing was persisted.
+    return githubErrorResponse(
+      "SERVICE_UNAVAILABLE",
+      "Durable database persistence is unavailable; webhook delivery was not queued.",
+      requestId,
+    );
+  }
+
+  const persistResult = await persistWebhookDeliveryAndEnqueue({
+    deliveryId,
+    eventName,
+    action,
+    githubInstallationId,
+    githubRepositoryId,
+    store: {
+      async insertDeliveryAndEnqueueJob(rec) {
+        const deliveriesTable = () =>
+          admin.schema("orbit_private" as never).from("github_webhook_deliveries" as never);
+        const jobsTable = () =>
+          admin.schema("orbit_private" as never).from("github_sync_jobs" as never);
+
+        const { error: delivErr } = await deliveriesTable().insert({
+          delivery_id: rec.deliveryId,
+          event_name: rec.eventName,
+          action: rec.action,
+          github_installation_id: rec.githubInstallationId,
+          github_repository_id: rec.githubRepositoryId,
+          signature_verified: true,
+          status: "RECEIVED",
+        } as never);
+
+        let isDuplicate = false;
+        if (delivErr) {
+          if (delivErr.code !== "23505") {
+            throw new Error(`Delivery persistence failed (${delivErr.code ?? "unknown"}).`);
+          }
+          // Check whether a prior attempt already finished queueing this delivery.
+          const { data: existing, error: lookupErr } = await deliveriesTable()
+            .select("status")
+            .eq("delivery_id", rec.deliveryId)
+            .maybeSingle();
+          if (lookupErr) {
+            throw new Error(`Delivery lookup failed (${lookupErr.code ?? "unknown"}).`);
+          }
+          const existingRow = existing as { status?: string } | null;
+          if (existingRow?.status === "QUEUED") {
+            return "duplicate";
+          }
+          isDuplicate = true;
+        }
+
+        const { error: jobErr } = await jobsTable().insert({
+          job_type: rec.jobType,
+          dedup_key: rec.dedupKey,
+          state: "QUEUED",
+          payload: {
+            delivery_id: rec.deliveryId,
+            event_name: rec.eventName,
+            action: rec.action,
+            github_installation_id: rec.githubInstallationId,
+            github_repository_id: rec.githubRepositoryId,
+          },
+        } as never);
+        if (jobErr && jobErr.code !== "23505") {
+          throw new Error(`Sync job enqueue failed (${jobErr.code ?? "unknown"}).`);
+        }
+
+        const { error: markErr } = await deliveriesTable()
+          .update({ status: "QUEUED" } as never)
+          .eq("delivery_id", rec.deliveryId);
+        if (markErr) {
+          throw new Error(`Delivery status update failed (${markErr.code ?? "unknown"}).`);
+        }
+
+        return isDuplicate ? "duplicate" : "inserted";
+      },
+    },
+  });
+
+  if (!persistResult.ok) {
+    return githubErrorResponse("SERVICE_UNAVAILABLE", persistResult.error, requestId);
+  }
+
   return githubJsonOk(
     {
       accepted: true,
       deliveryId,
       eventName,
       action,
-      queued: true,
-      note: "Signature verified over raw body. Durable PostgreSQL enqueue requires active Supabase migration 0007.",
+      duplicate: persistResult.duplicate,
+      queued: persistResult.queued,
+      jobType: persistResult.jobType,
     },
     requestId,
-    202,
+    persistResult.duplicate ? 200 : 202,
   );
 }

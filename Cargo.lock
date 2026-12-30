@@ -2066,6 +2066,7 @@ dependencies = [
  "orbit-contracts",
  "orbit-filesystem",
  "serde",
+ "thiserror 2.0.27",
 ]
 
 [[package]]

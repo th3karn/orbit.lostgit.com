@@ -82,7 +82,7 @@ pub fn read_process_rss_bytes() -> Option<u64> {
     {
         let content = std::fs::read_to_string("/proc/self/statm").ok()?;
         let rss_pages: u64 = content.split_whitespace().nth(1)?.parse().ok()?;
-        return rss_pages.checked_mul(4096);
+        rss_pages.checked_mul(4096)
     }
     #[cfg(not(target_os = "linux"))]
     {

@@ -123,7 +123,7 @@ export async function resolveTrustedBackendExecutable(
   const pathEntries = (process.env.PATH ?? "")
     .split(path.delimiter)
     .map((p) => p.trim())
-    .filter((p) => p.length > 0 && !isInsideNodeModulesBin(p));
+    .filter((p) => path.isAbsolute(p) && !isInsideNodeModulesBin(p));
 
   const nodeDir = path.dirname(process.execPath);
   const appDataNpm =
@@ -168,16 +168,23 @@ export async function resolveTrustedBackendExecutable(
   }
 
   if (toolName === "pnpm") {
+    const pnpmHome = process.env.PNPM_HOME?.trim() || null;
+    const corepackHome = process.env.COREPACK_HOME?.trim() || null;
+    const extraDirs = [
+      ...(pnpmHome && !isInsideNodeModulesBin(pnpmHome) ? [pnpmHome] : []),
+      ...(appDataNpm ? [appDataNpm] : []),
+      nodeDir,
+    ];
+    const searchDirs = [...new Set([...extraDirs, ...pathEntries])];
+
     const nativeCandidates =
       process.platform === "win32"
-        ? [
-            ...(appDataNpm ? [path.join(appDataNpm, "node_modules", "pnpm", "pnpm.exe")] : []),
-            ...pathEntries.flatMap((d) => [
-              path.join(d, "pnpm.exe"),
-              path.join(d, "node_modules", "pnpm", "pnpm.exe"),
-            ]),
-          ]
-        : pathEntries.map((d) => path.join(d, "pnpm"));
+        ? searchDirs.flatMap((d) => [
+            path.join(d, "pnpm.exe"),
+            path.join(d, "node_modules", "pnpm", "pnpm.exe"),
+            path.join(d, "global", "node_modules", "pnpm", "pnpm.exe"),
+          ])
+        : searchDirs.map((d) => path.join(d, "pnpm"));
 
     for (const bin of nativeCandidates) {
       if (await trustedGlobalExecutableExists(bin)) {
@@ -192,16 +199,20 @@ export async function resolveTrustedBackendExecutable(
     }
 
     const scriptCandidates = [
-      ...(appDataNpm
-        ? [
-            path.join(appDataNpm, "node_modules", "pnpm", "bin", "pnpm.cjs"),
-            path.join(appDataNpm, "node_modules", "pnpm", "dist", "pnpm.cjs"),
-          ]
-        : []),
-      ...pathEntries.flatMap((d) => [
+      ...searchDirs.flatMap((d) => [
+        path.join(d, "node_modules", "pnpm", "bin", "pnpm.mjs"),
         path.join(d, "node_modules", "pnpm", "bin", "pnpm.cjs"),
         path.join(d, "node_modules", "pnpm", "dist", "pnpm.cjs"),
+        path.join(d, "..", "lib", "node_modules", "pnpm", "bin", "pnpm.mjs"),
+        path.join(d, "..", "lib", "node_modules", "pnpm", "bin", "pnpm.cjs"),
+        path.join(d, "..", "lib", "node_modules", "pnpm", "dist", "pnpm.cjs"),
       ]),
+      ...(corepackHome
+        ? [
+            path.join(corepackHome, "pnpm", "bin", "pnpm.mjs"),
+            path.join(corepackHome, "pnpm", "bin", "pnpm.cjs"),
+          ]
+        : []),
     ];
     for (const script of scriptCandidates) {
       if (await trustedGlobalExecutableExists(script)) {

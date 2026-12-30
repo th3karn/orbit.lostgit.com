@@ -1,7 +1,9 @@
+import { NextResponse } from "next/server";
 import { ConnectGitHubSchema } from "@orbit/github";
 import { sanitizeRedirectPath } from "@orbit/auth";
 import { parseJsonBody, recordAuditEvent } from "@/server/api-context";
-import { githubJsonOk, requireGitHubConfiguredAndAuth } from "@/server/github/config";
+import { githubErrorResponse, requireGitHubConfiguredAndAuth } from "@/server/github/config";
+import { createOrbitAdminClient } from "@/lib/supabase/admin";
 
 export async function POST(request: Request) {
   const gate = await requireGitHubConfiguredAndAuth(request);
@@ -14,8 +16,39 @@ export async function POST(request: Request) {
   const returnTo = sanitizeRedirectPath(body.data.returnTo, "/app/github");
   const { generateOAuthStateNonce } = await import("@orbit/github/server");
   const nonce = generateOAuthStateNonce();
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim() || "http://localhost:3000";
+  const expiresAtIso = new Date(Date.now() + 600_000).toISOString();
 
+  const admin = createOrbitAdminClient();
+  if (!admin) {
+    return githubErrorResponse(
+      "SERVICE_UNAVAILABLE",
+      "Durable database storage is required to issue a single-use GitHub authorization state.",
+      ctx.requestId,
+    );
+  }
+
+  const { error: stateErr } = await admin
+    .schema("orbit_private" as never)
+    .from("github_authorization_states" as never)
+    .insert({
+      state_hash: nonce.hashHex,
+      user_id: ctx.user.id,
+      session_id: ctx.requestId,
+      operation: body.data.operation,
+      organization_id: body.data.organizationId ?? null,
+      return_to: returnTo,
+      expires_at: expiresAtIso,
+    } as never);
+
+  if (stateErr) {
+    return githubErrorResponse(
+      "SERVICE_UNAVAILABLE",
+      "Failed to persist GitHub authorization state; connection aborted.",
+      ctx.requestId,
+    );
+  }
+
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim() || "http://localhost:3000";
   const authorizationUrl =
     body.data.operation === "install_app"
       ? `https://github.com/apps/${encodeURIComponent(ghConfig.appSlug ?? "")}/installations/new?state=${encodeURIComponent(nonce.raw)}`
@@ -30,16 +63,27 @@ export async function POST(request: Request) {
     metadata: { operation: body.data.operation, returnTo },
   });
 
-  // Note: When live Supabase migration 0007 is deployed, persist nonce.hashHex in orbit_private.github_authorization_states.
-  return githubJsonOk(
+  const response = NextResponse.json(
     {
-      authorizationUrl,
-      operation: body.data.operation,
-      stateHashStored: "requires-migration-0007",
-      expiresInSeconds: 600,
-      note: "Never trust installation_id alone on callback; validate and consume the single-use authorization state server-side.",
+      ok: true,
+      data: {
+        authorizationUrl,
+        operation: body.data.operation,
+        stateHashStored: true,
+        expiresInSeconds: 600,
+      },
+      requestId: ctx.requestId,
     },
-    ctx.requestId,
-    201,
+    { status: 201, headers: { "x-request-id": ctx.requestId, "cache-control": "no-store" } },
   );
+
+  // Defense-in-depth HttpOnly state cookie bound to this browser session.
+  response.cookies.set("orbit_gh_oauth_state", nonce.hashHex, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: siteUrl.startsWith("https://"),
+    path: "/",
+    maxAge: 600,
+  });
+  return response;
 }
