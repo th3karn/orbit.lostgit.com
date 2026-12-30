@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
+import { sanitizeRedirectPath } from "@orbit/auth";
 import { getGitHubServerConfig } from "@/server/github/config";
 import { createOrbitAdminClient } from "@/lib/supabase/admin";
 import { createOrbitServerClient } from "@/lib/supabase/server";
@@ -56,13 +57,15 @@ export async function GET(request: Request) {
     expectedUserId: userData.user.id,
     store: {
       async findByHash(stateHash) {
-        const { data } = await admin
-          .schema("orbit_private" as never)
-          .from("github_authorization_states" as never)
-          .select("state_hash,user_id,operation,organization_id,return_to,expires_at,consumed_at")
-          .eq("state_hash", stateHash)
-          .maybeSingle();
-        if (!data) return null;
+        const { data, error } = await admin.rpc(
+          "orbit_github_find_state" as never,
+          {
+            p_state_hash: stateHash,
+            p_user_id: userData.user.id,
+            p_install: false,
+          } as never,
+        );
+        if (error || !data) return null;
         const row = data as Record<string, unknown>;
         return {
           stateHash: String(row["state_hash"]),
@@ -75,14 +78,16 @@ export async function GET(request: Request) {
         };
       },
       async consumeAtomically(stateHash, consumedAtIso) {
-        const { data, error } = await admin
-          .schema("orbit_private" as never)
-          .from("github_authorization_states" as never)
-          .update({ consumed_at: consumedAtIso } as never)
-          .eq("state_hash", stateHash)
-          .is("consumed_at", null)
-          .select("id");
-        return !error && Array.isArray(data) && data.length === 1;
+        const { data, error } = await admin.rpc(
+          "orbit_github_consume_state" as never,
+          {
+            p_state_hash: stateHash,
+            p_user_id: userData.user.id,
+            p_install: false,
+            p_consumed_at: consumedAtIso,
+          } as never,
+        );
+        return !error && data === true;
       },
     },
   });
@@ -91,7 +96,7 @@ export async function GET(request: Request) {
     return clearCookieRedirect(`/app/github/connect?status=${validation.code.toLowerCase()}`);
   }
 
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim() || url.origin;
+  const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL?.trim() || url.origin).replace(/\/+$/, "");
   const exchanged = await exchangeGitHubOAuthCode({
     code,
     clientId: config.clientId,
@@ -155,5 +160,10 @@ export async function GET(request: Request) {
     return clearCookieRedirect("/app/github/connect?status=persistence_failed");
   }
 
-  return clearCookieRedirect(`${validation.record.returnTo}?status=connected`);
+  const target = new URL(
+    sanitizeRedirectPath(validation.record.returnTo, "/app/github"),
+    url.origin,
+  );
+  target.searchParams.set("status", "connected");
+  return clearCookieRedirect(`${target.pathname}${target.search}${target.hash}`);
 }

@@ -2,7 +2,7 @@
  * MANUALLY AUTHORED SCHEMA CONTRACT — Phase 08.
  *
  * Notice: Local Supabase CLI / Docker were unavailable on the development host,
- * so these types were authored directly against supabase/migrations/0002..0006.
+ * so these types were authored directly against supabase/migrations/0002..0014.
  * Replace this file by running `pnpm db:types` once local Supabase is running.
  *
  * Note: Row/Insert/Update types use `type` aliases (not `interface`) so they
@@ -371,6 +371,66 @@ export type Database = {
       accept_organization_invitation: {
         Args: { p_token_hash: string };
         Returns: OrganizationMemberRow;
+      };
+      am_i_instance_operator: {
+        Args: Record<PropertyKey, never>;
+        Returns: boolean;
+      };
+      am_i_platform_finance_admin: {
+        Args: Record<PropertyKey, never>;
+        Returns: boolean;
+      };
+      orbit_github_create_state: {
+        Args: {
+          p_state_hash: string;
+          p_user_id: string;
+          p_session_id: string;
+          p_operation: string;
+          p_organization_id: string | null;
+          p_return_to: string;
+          p_expires_at: string;
+        };
+        Returns: undefined;
+      };
+      orbit_github_find_state: {
+        Args: { p_state_hash: string; p_user_id: string; p_install: boolean };
+        Returns: Json | null;
+      };
+      orbit_github_consume_state: {
+        Args: {
+          p_state_hash: string;
+          p_user_id: string;
+          p_install: boolean;
+          p_consumed_at: string;
+        };
+        Returns: boolean;
+      };
+      orbit_github_enqueue_webhook: {
+        Args: {
+          p_delivery_id: string;
+          p_event_name: string;
+          p_action: string | null;
+          p_installation_id: number | null;
+          p_repository_id: number | null;
+          p_job_type: string;
+          p_dedup_key: string;
+        };
+        Returns: string;
+      };
+      orbit_create_personal_access_token: {
+        Args: {
+          p_user_id: string;
+          p_name: string;
+          p_token_prefix: string;
+          p_token_hash: string;
+          p_scopes: string[];
+          p_expires_at: string;
+        };
+        Returns: Json;
+      };
+      orbit_revoke_personal_access_token: {
+        Args: { p_user_id: string; p_token_id: string };
+        Returns: Json | null;
       };
     };
     Enums: {

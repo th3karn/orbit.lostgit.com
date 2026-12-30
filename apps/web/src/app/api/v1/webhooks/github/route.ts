@@ -34,6 +34,15 @@ export async function POST(request: Request) {
     );
   }
 
+  const declaredLength = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_WEBHOOK_BYTES) {
+    return githubErrorResponse(
+      "VALIDATION_ERROR",
+      "Webhook payload exceeds maximum allowed size (2 MiB).",
+      requestId,
+    );
+  }
+
   const rawBody = await request.text();
   if (Buffer.byteLength(rawBody, "utf8") > MAX_WEBHOOK_BYTES) {
     return githubErrorResponse(
@@ -86,7 +95,7 @@ export async function POST(request: Request) {
 
   const admin = createOrbitAdminClient();
   if (!admin) {
-    // Return 503 honestly so GitHub retries later — NEVER report queued:true when nothing was persisted.
+    // Return 503 honestly; failed deliveries must be redelivered after recovery.
     return githubErrorResponse(
       "SERVICE_UNAVAILABLE",
       "Durable database persistence is unavailable; webhook delivery was not queued.",
@@ -102,65 +111,22 @@ export async function POST(request: Request) {
     githubRepositoryId,
     store: {
       async insertDeliveryAndEnqueueJob(rec) {
-        const deliveriesTable = () =>
-          admin.schema("orbit_private" as never).from("github_webhook_deliveries" as never);
-        const jobsTable = () =>
-          admin.schema("orbit_private" as never).from("github_sync_jobs" as never);
-
-        const { error: delivErr } = await deliveriesTable().insert({
-          delivery_id: rec.deliveryId,
-          event_name: rec.eventName,
-          action: rec.action,
-          github_installation_id: rec.githubInstallationId,
-          github_repository_id: rec.githubRepositoryId,
-          signature_verified: true,
-          status: "RECEIVED",
-        } as never);
-
-        let isDuplicate = false;
-        if (delivErr) {
-          if (delivErr.code !== "23505") {
-            throw new Error(`Delivery persistence failed (${delivErr.code ?? "unknown"}).`);
-          }
-          // Check whether a prior attempt already finished queueing this delivery.
-          const { data: existing, error: lookupErr } = await deliveriesTable()
-            .select("status")
-            .eq("delivery_id", rec.deliveryId)
-            .maybeSingle();
-          if (lookupErr) {
-            throw new Error(`Delivery lookup failed (${lookupErr.code ?? "unknown"}).`);
-          }
-          const existingRow = existing as { status?: string } | null;
-          if (existingRow?.status === "QUEUED") {
-            return "duplicate";
-          }
-          isDuplicate = true;
+        const { data, error } = await admin.rpc(
+          "orbit_github_enqueue_webhook" as never,
+          {
+            p_delivery_id: rec.deliveryId,
+            p_event_name: rec.eventName,
+            p_action: rec.action,
+            p_installation_id: rec.githubInstallationId,
+            p_repository_id: rec.githubRepositoryId,
+            p_job_type: rec.jobType,
+            p_dedup_key: rec.dedupKey,
+          } as never,
+        );
+        if (error || (data !== "inserted" && data !== "duplicate")) {
+          throw new Error("Durable GitHub webhook enqueue failed.");
         }
-
-        const { error: jobErr } = await jobsTable().insert({
-          job_type: rec.jobType,
-          dedup_key: rec.dedupKey,
-          state: "QUEUED",
-          payload: {
-            delivery_id: rec.deliveryId,
-            event_name: rec.eventName,
-            action: rec.action,
-            github_installation_id: rec.githubInstallationId,
-            github_repository_id: rec.githubRepositoryId,
-          },
-        } as never);
-        if (jobErr && jobErr.code !== "23505") {
-          throw new Error(`Sync job enqueue failed (${jobErr.code ?? "unknown"}).`);
-        }
-
-        const { error: markErr } = await deliveriesTable()
-          .update({ status: "QUEUED" } as never)
-          .eq("delivery_id", rec.deliveryId);
-        if (markErr) {
-          throw new Error(`Delivery status update failed (${markErr.code ?? "unknown"}).`);
-        }
-
-        return isDuplicate ? "duplicate" : "inserted";
+        return data;
       },
     },
   });

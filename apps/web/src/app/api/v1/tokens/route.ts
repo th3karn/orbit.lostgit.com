@@ -55,29 +55,25 @@ export async function POST(request: Request) {
       Date.now() + body.data.expiresInDays * 24 * 60 * 60 * 1000,
     ).toISOString();
 
-    const { data, error } = await admin
-      .schema("orbit_private")
-      .from("personal_access_tokens")
-      .insert({
-        user_id: user.id,
-        name: body.data.name,
-        token_prefix: prefix,
-        token_hash: tokenHash,
-        scopes: [...new Set(body.data.scopes)],
-        expires_at: expiresAt,
-      })
-      .select("id, name, token_prefix, scopes, expires_at, created_at")
-      .single();
+    const { data, error } = await admin.rpc("orbit_create_personal_access_token", {
+      p_user_id: user.id,
+      p_name: body.data.name,
+      p_token_prefix: prefix,
+      p_token_hash: tokenHash,
+      p_scopes: [...new Set(body.data.scopes)],
+      p_expires_at: expiresAt,
+    });
 
-    if (error || !data) {
+    if (error || !data || typeof data !== "object" || Array.isArray(data)) {
       return jsonError("INTERNAL_ERROR", "Unable to create personal access token.", requestId);
     }
 
+    const created = data as Record<string, unknown>;
     await recordAuditEvent({
       actorUserId: user.id,
       eventType: "token.created",
       targetType: "personal_access_token",
-      targetId: String(data.id),
+      targetId: String(created["id"]),
       requestId,
       metadata: { prefix, expiresInDays: body.data.expiresInDays },
     });
@@ -85,7 +81,7 @@ export async function POST(request: Request) {
     // Plaintext token is returned ONCE on creation and is never stored.
     return jsonOk(
       {
-        token: data,
+        token: created,
         plaintextToken: plaintext,
         notice: "Copy this token now. It will not be shown again.",
       },
@@ -104,6 +100,9 @@ export async function DELETE(request: Request) {
 
   const id = new URL(request.url).searchParams.get("id");
   if (!id) return jsonError("VALIDATION_ERROR", "Missing id query parameter.", requestId);
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+    return jsonError("VALIDATION_ERROR", "Invalid token id format.", requestId);
+  }
 
   const admin = createOrbitAdminClient();
   if (!admin) {
@@ -115,14 +114,10 @@ export async function DELETE(request: Request) {
   }
 
   try {
-    const { data, error } = await admin
-      .schema("orbit_private")
-      .from("personal_access_tokens")
-      .update({ revoked_at: new Date().toISOString() })
-      .eq("id", id)
-      .eq("user_id", user.id)
-      .select("id, name, token_prefix, revoked_at")
-      .maybeSingle();
+    const { data, error } = await admin.rpc("orbit_revoke_personal_access_token", {
+      p_user_id: user.id,
+      p_token_id: id,
+    });
 
     if (error) return jsonError("INTERNAL_ERROR", "Unable to revoke token.", requestId);
     if (!data) return jsonError("NOT_FOUND", "Token not found.", requestId);

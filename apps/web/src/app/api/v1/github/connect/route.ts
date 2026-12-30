@@ -27,18 +27,18 @@ export async function POST(request: Request) {
     );
   }
 
-  const { error: stateErr } = await admin
-    .schema("orbit_private" as never)
-    .from("github_authorization_states" as never)
-    .insert({
-      state_hash: nonce.hashHex,
-      user_id: ctx.user.id,
-      session_id: ctx.requestId,
-      operation: body.data.operation,
-      organization_id: body.data.organizationId ?? null,
-      return_to: returnTo,
-      expires_at: expiresAtIso,
-    } as never);
+  const { error: stateErr } = await admin.rpc(
+    "orbit_github_create_state" as never,
+    {
+      p_state_hash: nonce.hashHex,
+      p_user_id: ctx.user.id,
+      p_session_id: ctx.requestId,
+      p_operation: body.data.operation,
+      p_organization_id: body.data.organizationId ?? null,
+      p_return_to: returnTo,
+      p_expires_at: expiresAtIso,
+    } as never,
+  );
 
   if (stateErr) {
     return githubErrorResponse(
@@ -48,7 +48,10 @@ export async function POST(request: Request) {
     );
   }
 
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim() || "http://localhost:3000";
+  const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL?.trim() || "http://localhost:3000").replace(
+    /\/+$/,
+    "",
+  );
   const authorizationUrl =
     body.data.operation === "install_app"
       ? `https://github.com/apps/${encodeURIComponent(ghConfig.appSlug ?? "")}/installations/new?state=${encodeURIComponent(nonce.raw)}`

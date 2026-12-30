@@ -87,8 +87,9 @@ Set secrets strictly in Cloudflare Dashboard (never commit them):
 
 ## 5. Supabase & GitHub App Notes
 
-- **Supabase Auth URL Configuration:** Set Site URL to `https://orbit.lostgit.com` and add exact redirect URL `https://orbit.lostgit.com/auth/callback`. Temporarily disable automatic production DB deploys in Supabase until migrations are reviewed.
-- **GitHub App:** `/github/callback` does not trust `?installation_id=` without session verification. Note that live repository listing/import persistence and webhook database writes remain **incomplete** until wired to live Supabase — keep the GitHub App private during initial free-beta launch.
+- **Supabase Auth URL Configuration:** Set Site URL to `https://orbit.lostgit.com` and add exact redirect URL `https://orbit.lostgit.com/auth/callback`. Keep `orbit_private` excluded from PostgREST exposed schemas (`supabase/config.toml` exposes only `public`, `storage`).
+- **Supabase Migration `0013_github_private_rpc.sql`:** Test against a disposable local or staging database before production using `supabase/verification/0013_github_private_rpc.sql` (runs inside `BEGIN ... ROLLBACK`). It installs four `service_role`-only `SECURITY DEFINER` RPCs (`orbit_github_create_state`, `orbit_github_find_state`, `orbit_github_consume_state`, `orbit_github_enqueue_webhook`) for single-use OAuth state and atomic webhook delivery + sync-job enqueue.
+- **GitHub App & Webhook Redelivery:** `/github/setup` and `/github/callback` enforce single-use state bound to user, browser cookie, and operation (`install_app` vs account authorization), and never trust `?installation_id=` alone. Webhooks return `503` when persistence is unavailable or fails; GitHub does not automatically retry failed App webhooks indefinitely, so inspect **App Settings → Advanced → Recent Deliveries** and redeliver failed deliveries after recovery. Keep the GitHub App private until live DB + ownership verification tests pass.
 - **CI Validation:** `.github/workflows/cloudflare-validation.yml` validates the Cloudflare build on PRs and pushes **without** requiring Cloudflare API tokens. Cloudflare Workers Builds performs actual deployments from `main`.
 
 ## 6. Rollback Procedure

@@ -137,6 +137,7 @@ pub fn inspect_entry_metadata(path: &Path) -> Result<FilesystemEntryMetadata, st
     let meta = std::fs::symlink_metadata(path)?;
     let is_symlink = meta.file_type().is_symlink();
     let is_reparse_point = is_windows_reparse_point(&meta);
+    #[cfg(windows)]
     let is_cloud_placeholder = is_windows_cloud_placeholder(&meta);
     let is_dir = meta.is_dir() && !is_symlink && !is_reparse_point;
     let is_file = meta.is_file() && !is_symlink && !is_reparse_point;
@@ -151,7 +152,7 @@ pub fn inspect_entry_metadata(path: &Path) -> Result<FilesystemEntryMetadata, st
             None
         };
         let is_sparse = allocated.map(|a| logical_bytes > 0 && a < logical_bytes);
-        return Ok(FilesystemEntryMetadata {
+        Ok(FilesystemEntryMetadata {
             path: path.to_path_buf(),
             logical_bytes,
             allocated_bytes: allocated,
@@ -167,7 +168,7 @@ pub fn inspect_entry_metadata(path: &Path) -> Result<FilesystemEntryMetadata, st
             is_sparse,
             is_compressed: None,
             is_cloud_placeholder: false,
-        });
+        })
     }
 
     #[cfg(windows)]
