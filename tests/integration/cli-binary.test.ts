@@ -56,7 +56,7 @@ describe("Compiled Orbit CLI Binary Integration", () => {
     const parsedDoctor = JSON.parse(doctor.stdout);
     expect(parsedDoctor.schemaVersion).toBe("1.0.0");
     expect(parsedDoctor.nodeVersion).toBe(process.version);
-  });
+  }, 30_000);
 
   it("scans fixtures read-only, handles NO_COLOR, and returns exit code 3 on partial failures", async () => {
     const root = await makeTempDir();

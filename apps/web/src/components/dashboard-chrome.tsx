@@ -5,20 +5,14 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Activity,
-  Bell,
   Boxes,
-  Building2,
-  Cloud,
   FolderGit2,
-  GitBranch,
   HardDrive,
   LayoutDashboard,
   Menu,
-  Server,
   Settings,
   Terminal,
   User,
-  Users,
   X,
 } from "lucide-react";
 import { ORBIT_BRAND } from "@orbit/config";
@@ -44,17 +38,10 @@ import {
 
 const DASHBOARD_NAV = [
   { href: "/app", label: "Overview", icon: LayoutDashboard },
-  { href: "/app/projects", label: "Projects", icon: FolderGit2 },
-  { href: "/app/workspaces", label: "Workspaces", icon: Cloud },
   { href: "/app/storage", label: "Storage", icon: HardDrive },
   { href: "/app/dependencies", label: "Dependencies", icon: Boxes },
-  { href: "/app/github", label: "GitHub", icon: GitBranch },
-  { href: "/app/organizations", label: "Organizations", icon: Building2 },
-  { href: "/app/teams", label: "Teams", icon: Users },
-  { href: "/app/notifications", label: "Notifications", icon: Bell },
+  { href: "/app/projects", label: "Projects", icon: FolderGit2 },
   { href: "/app/activity", label: "Activity", icon: Activity },
-  { href: "/app/admin/infrastructure", label: "Infrastructure", icon: Server },
-  { href: "/app/profile", label: "Profile", icon: User },
   { href: "/app/settings", label: "Settings", icon: Settings },
 ] as const;
 

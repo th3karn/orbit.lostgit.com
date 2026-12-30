@@ -10,7 +10,7 @@ const NAV_LINKS = [
   { href: "/features", label: "Features" },
   { href: "/desktop", label: "Desktop" },
   { href: "/cli", label: "CLI" },
-  { href: "/performance", label: "Performance" },
+  { href: "/app/storage", label: "Storage Viewer" },
   { href: "/doc", label: "Docs" },
   { href: "/download", label: "Download" },
   { href: "/pricing", label: "Pricing" },
@@ -49,9 +49,6 @@ export function MarketingHeader() {
 
         <div className="flex items-center gap-2">
           <ThemeSwitcher />
-          <Button asChild variant="ghost" size="sm" className="hidden sm:inline-flex">
-            <Link href="/login">Login</Link>
-          </Button>
           <Button asChild variant="primary" size="sm" className="hidden sm:inline-flex">
             <Link href="/doc/installation">Get started</Link>
           </Button>

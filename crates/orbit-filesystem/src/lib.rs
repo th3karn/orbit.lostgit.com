@@ -254,7 +254,7 @@ type WinMetadataTuple = (
 fn inspect_windows_handle_metadata(path: &Path) -> Result<WinMetadataTuple, std::io::Error> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
-    use windows_sys::Win32::Storage_FileSystem::{
+    use windows_sys::Win32::Storage::FileSystem::{
         CreateFileW, FileStandardInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
         BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_COMPRESSED, FILE_ATTRIBUTE_SPARSE_FILE,
         FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE,

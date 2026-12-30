@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * Orbit Phase 15 — Release Candidate Gate Evaluator
+ * Orbit Release Candidate Gate Evaluator (evidence-based — zero hardcoded PASS values).
  *
  * Commands:
- *   doctor  — Check local toolchain, candidate identity, OSS files & blockers
- *   check   — Evaluate release matrix and fail non-zero if any required gate is missing/FAIL/BLOCKED
+ *   doctor  — Inspect actual build artifacts, toolchain, OSS files & evidence files
+ *   check   — Evaluate release matrix and exit non-zero unless every required gate is PASS
  *   report  — Emit machine-readable JSON evidence summary under docs/phase-15/evidence/
  */
 import crypto from "node:crypto";
@@ -22,6 +22,13 @@ function cmdExists(cmd) {
   } catch {
     return false;
   }
+}
+
+async function fileExists(relPath) {
+  return fs
+    .access(path.join(REPO_ROOT, relPath))
+    .then(() => true)
+    .catch(() => false);
 }
 
 async function computeCandidateId() {
@@ -42,16 +49,23 @@ async function computeCandidateId() {
   return `cand_${hash.digest("hex").slice(0, 12)}`;
 }
 
+async function gateStatusForFile(relPath, missingStatus = "NOT RUN") {
+  return (await fileExists(relPath)) ? "PASS" : missingStatus;
+}
+
 async function buildReleaseMatrix() {
   const candidateId = await computeCandidateId();
-  const hasLicense = await fs
-    .access(path.join(REPO_ROOT, "LICENSE"))
-    .then(() => true)
-    .catch(() => false);
+  const hasLicense = await fileExists("LICENSE");
+  const hasCliArtifact = await fileExists("apps/cli/dist/bin.js");
+  const hasDesktopFrontend = await fileExists("apps/desktop/dist/index.html");
+  const hasWebBuild = await fileExists("apps/web/.next/BUILD_ID");
+  const hasBenchEvidence = await fileExists("docs/phase-15/evidence/storage-benchmark.json");
   const hasDocker = cmdExists("docker");
+  const hasCargo = cmdExists("cargo");
   const hasSupabase = cmdExists("supabase");
   const hasPsql = cmdExists("psql");
-  const hasMsvcLink = cmdExists("link");
+  const hasWindowsLinker = process.platform === "win32" && cmdExists("link");
+  const canCompileNative = hasCargo && (process.platform !== "win32" || hasWindowsLinker);
   const hasRazorpay = Boolean(
     process.env.RAZORPAY_KEY_ID &&
     process.env.RAZORPAY_KEY_SECRET &&
@@ -64,99 +78,96 @@ async function buildReleaseMatrix() {
     process.env.ORBIT_OBJECT_STORAGE_SECRET_ACCESS_KEY,
   );
 
+  // Evidence-derived gate: only PASS when the actual artifact or prerequisite exists on this host.
   const targets = [
     {
       target: "Orbit Core",
-      decision: hasLicense ? "READY FOR REVIEW" : "HOLD",
-      reason: hasLicense
-        ? "All portable unit/integration checks verified."
-        : "Missing root LICENSE file — maintainer must select license before public release.",
+      decision: !hasLicense ? "HOLD" : !hasBenchEvidence ? "BLOCKED" : "READY FOR REVIEW",
+      reason: !hasLicense
+        ? "Missing root LICENSE file — maintainer must select license before public release."
+        : !hasBenchEvidence
+          ? "Storage benchmark evidence missing — run pnpm bench:storage."
+          : "Evidence artifacts present (note: rerun CI for full unit/integration status).",
       requiredGates: {
-        tests: "PASS",
-        storageBenchmarkOffline: "PASS",
         licenseFile: hasLicense ? "PASS" : "FAIL",
+        storageBenchmarkEvidence: hasBenchEvidence ? "PASS" : "NOT RUN",
       },
     },
     {
       target: "Orbit CLI",
-      decision: hasLicense ? "READY FOR REVIEW" : "HOLD",
-      reason: hasLicense
-        ? "Compiled via tsup; clean-prefix check verified; native binary optional."
-        : "Root LICENSE file missing; native binary build blocked by MSVC link.exe.",
+      decision: !hasLicense ? "HOLD" : !hasCliArtifact ? "BLOCKED" : "READY FOR REVIEW",
+      reason: !hasLicense
+        ? "Root LICENSE file missing."
+        : !hasCliArtifact
+          ? "CLI artifact missing — run pnpm build:cli."
+          : "Compiled CLI artifact present; run pnpm orbit --version and integration suite in CI.",
       requiredGates: {
-        build: "PASS",
-        offlineOperation: "PASS",
+        cliBuildArtifact: hasCliArtifact ? "PASS" : "NOT RUN",
         licenseFile: hasLicense ? "PASS" : "FAIL",
-        nativeEngineBinary: hasMsvcLink ? "PASS" : "BLOCKED",
+        nativeEngineBinary: canCompileNative
+          ? await gateStatusForFile("target/release/orbit-engine.exe", "NOT RUN")
+          : "BLOCKED",
       },
     },
     {
       target: "Orbit Desktop",
-      decision: hasMsvcLink ? "READY FOR REVIEW" : "BLOCKED",
-      reason: hasMsvcLink
-        ? "Frontend and native build available."
-        : "Vite frontend passes; Tauri native binary/installer blocked (MSVC link.exe & signing keys absent).",
+      decision: hasDesktopFrontend && canCompileNative ? "READY FOR REVIEW" : "BLOCKED",
+      reason: !hasDesktopFrontend
+        ? "Desktop frontend missing — run pnpm build:desktop:frontend."
+        : !canCompileNative
+          ? "Native Tauri toolchain incomplete on this host (requires cargo + platform linker & signing keys)."
+          : "Frontend and native toolchain present; verify installer & signing separately.",
       requiredGates: {
-        frontendBuild: "PASS",
-        nativeTauriBuild: hasMsvcLink ? "PASS" : "BLOCKED",
+        frontendBuildArtifact: hasDesktopFrontend ? "PASS" : "NOT RUN",
+        nativeToolchain: canCompileNative ? "PASS" : "BLOCKED",
         codeSigning: "BLOCKED",
       },
     },
     {
       target: "Orbit Website",
-      decision: "READY FOR REVIEW",
-      reason:
-        "Next.js 16.5.3 production build (176/176 static pages) and Playwright E2E (12/12) pass.",
+      decision: hasWebBuild ? "READY FOR REVIEW" : "BLOCKED",
+      reason: hasWebBuild
+        ? "Production Next.js build artifact (.next/BUILD_ID) present; verify Playwright E2E in CI."
+        : 'Production web build missing — run pnpm --filter "./packages/**" run build && pnpm build:web.',
       requiredGates: {
-        lint: "PASS",
-        typecheck: "PASS",
-        productionBuild: "PASS",
-        playwrightE2E: "PASS",
+        productionBuildArtifact: hasWebBuild ? "PASS" : "NOT RUN",
+        playwrightEvidence: "NOT RUN",
       },
     },
     {
       target: "Orbit Cloud",
       decision: hasDocker && hasSupabase && hasPsql && hasR2 ? "READY FOR REVIEW" : "BLOCKED",
-      reason:
-        "Contracts & local two-worker cache pass; live Docker/gVisor, Postgres RLS & R2 unavailable on host.",
+      reason: "Deferred for free local-first launch; live Docker/Postgres/R2 credentials absent.",
       requiredGates: {
-        contractsAndLocalCache: "PASS",
-        livePostgresRls: hasSupabase && hasPsql ? "PASS" : "BLOCKED",
-        liveIsolationRuntime: hasDocker ? "PASS" : "BLOCKED",
-        liveR2Storage: hasR2 ? "PASS" : "BLOCKED",
+        livePostgresRls: hasSupabase && hasPsql ? "NOT RUN" : "BLOCKED",
+        liveIsolationRuntime: hasDocker ? "NOT RUN" : "BLOCKED",
+        liveR2Storage: hasR2 ? "NOT RUN" : "BLOCKED",
       },
     },
     {
       target: "Orbit Studio",
       decision: hasDocker ? "READY FOR REVIEW" : "BLOCKED",
-      reason:
-        "Shell, agent, tokens & conflict safety pass; live container PTY/preview origin blocked without Docker.",
+      reason: "Deferred for free local-first launch; live container PTY/preview require Docker.",
       requiredGates: {
-        shellAndFileAgent: "PASS",
-        liveTerminalAndPreview: hasDocker ? "PASS" : "BLOCKED",
+        liveTerminalAndPreview: hasDocker ? "NOT RUN" : "BLOCKED",
       },
     },
     {
       target: "Orbit Billing",
       decision: hasSupabase && hasPsql && hasRazorpay ? "READY FOR REVIEW" : "BLOCKED",
-      reason:
-        "Offline atomic metering/HMAC/reconcile pass; live Postgres concurrency & Razorpay sandbox blocked.",
+      reason: "Deferred / disabled for free local-first launch; live payments remain off.",
       requiredGates: {
-        offlineAcceptanceMatrix: "PASS",
-        livePostgresConcurrency: hasSupabase && hasPsql ? "PASS" : "BLOCKED",
-        liveRazorpaySandbox: hasRazorpay ? "PASS" : "BLOCKED",
+        livePostgresConcurrency: hasSupabase && hasPsql ? "NOT RUN" : "BLOCKED",
+        liveRazorpaySandbox: hasRazorpay ? "NOT RUN" : "BLOCKED",
         commercialApproval: "BLOCKED",
       },
     },
     {
       target: "Orbit Self-Hosted",
       decision: hasDocker ? "READY FOR REVIEW" : "BLOCKED",
-      reason:
-        "Engine, AES-256-GCM backup/restore, CLI & admin UI pass; live Docker Compose & Linux VPS blocked.",
+      reason: "Requires live Docker Compose & Linux VPS restore drill before production claim.",
       requiredGates: {
-        offlineEngineAndRecovery: "PASS",
-        liveDockerCompose: hasDocker ? "PASS" : "BLOCKED",
-        liveLinuxVps: "BLOCKED",
+        liveDockerCompose: hasDocker ? "NOT RUN" : "BLOCKED",
       },
     },
   ];
@@ -200,7 +211,6 @@ async function main() {
   process.stdout.write(`\nEvidence written to ${outPath}\n`);
 
   if (cmd === "check" && matrix.overallDecision !== "READY FOR REVIEW") {
-    // Release check MUST fail non-zero when any required gate is HOLD or BLOCKED.
     process.exitCode = 1;
   }
 }

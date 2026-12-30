@@ -259,7 +259,20 @@ async function main() {
       printJson({ ok: true, dryRun: true, command: ["docker", ...args] });
       return;
     }
-    const res = spawnSync("docker", args, { stdio: "inherit", env: { ...process.env } });
+    const composeEnv = {
+      ...process.env,
+      ORBIT_INSTALLATION_ID: configFile.config.installationId,
+      ORBIT_BASE_URL: configFile.config.baseUrl,
+      ORBIT_PUBLIC_REGISTRATION_ENABLED: String(configFile.config.publicRegistrationEnabled),
+      ORBIT_UNTRUSTED_EXECUTION_ENABLED: String(configFile.config.untrustedExecutionEnabled),
+      ORBIT_PROXY_HTTP_PORT: String(configFile.config.ports.proxyHttp),
+      ORBIT_WEB_PORT: String(configFile.config.ports.web),
+      ORBIT_CACHE_BUDGET_BYTES: String(configFile.config.budgets.maxCacheBytes),
+      ORBIT_WORKER_GRACE_PERIOD_MS: String(configFile.config.budgets.workerGracePeriodMs),
+      POSTGRES_PASSWORD: configFile.secrets.postgresPassword,
+      ORBIT_JWT_SECRET: configFile.secrets.jwtSecret,
+    };
+    const res = spawnSync("docker", args, { stdio: "inherit", env: composeEnv });
     if (res.status !== 0) {
       process.exitCode = res.status ?? 1;
       return;

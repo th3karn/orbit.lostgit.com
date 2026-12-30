@@ -22,8 +22,17 @@ playwright-report/
 # Environment & secrets
 .env
 .env.local
+.env.production
 .env.*.local
+.dev.vars
+*.pem
 !.env.example
+!apps/web/.env.example
+
+# Cloudflare / vinext outputs
+.cloudflare/
+.vinext/
+apps/web/dist/
 
 # OS & editor artifacts
 .DS_Store

@@ -13,7 +13,7 @@ export const ORBIT_BRAND = {
   tagline: "Install once. Build everywhere.",
   domain: "https://orbit.lostgit.com",
   version: "0.6.0",
-  phase: "phase-6",
+  phase: "free-beta",
 } as const;
 
 export const ORBIT_EXCLUDED_DISCOVERY_DIRS = [

@@ -154,6 +154,11 @@
     "check:release": "node ./scripts/release/check-release.mjs check",
     "release:report": "node ./scripts/release/check-release.mjs report",
     "bench:storage": "node ./benchmarks/phase15-storage-comparison.mjs",
+    "cf:deps": "pnpm --filter \"@orbit/web^...\" run build",
+    "cf:build": "pnpm run cf:deps && pnpm --dir apps/web run build:vinext",
+    "cf:deploy": "pnpm run cf:deps && pnpm --dir apps/web exec vinext-cloudflare deploy",
+    "cf:preview-deploy": "pnpm run cf:deps && pnpm --dir apps/web exec vinext-cloudflare previews deploy",
+    "cf:local": "pnpm --dir apps/web run start:vinext",
     "changeset": "changeset"
   },
   "devDependencies": {

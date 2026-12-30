@@ -85,6 +85,22 @@ async function fileExists(filePath: string): Promise<boolean> {
   }
 }
 
+/**
+ * Allows real global package-manager symlinks (e.g. pnpm/action-setup, Corepack, Homebrew, nvm)
+ * while strictly rejecting directories and anything resolving inside `/node_modules/.bin`.
+ */
+async function trustedGlobalExecutableExists(filePath: string): Promise<boolean> {
+  try {
+    if (isInsideNodeModulesBin(filePath)) return false;
+    const real = await fs.realpath(filePath);
+    if (isInsideNodeModulesBin(real)) return false;
+    const st = await fs.stat(real);
+    return st.isFile();
+  } catch {
+    return false;
+  }
+}
+
 export interface ResolvedExecutable {
   backend: DependencyBackend;
   executable: string;
@@ -137,7 +153,7 @@ export async function resolveTrustedBackendExecutable(
     if (process.platform !== "win32") {
       for (const dir of pathEntries) {
         const bin = path.join(dir, "npm");
-        if (await fileExists(bin)) {
+        if (await trustedGlobalExecutableExists(bin)) {
           return {
             backend,
             executable: bin,
@@ -164,7 +180,7 @@ export async function resolveTrustedBackendExecutable(
         : pathEntries.map((d) => path.join(d, "pnpm"));
 
     for (const bin of nativeCandidates) {
-      if (await fileExists(bin)) {
+      if (await trustedGlobalExecutableExists(bin)) {
         return {
           backend,
           executable: bin,
@@ -182,9 +198,13 @@ export async function resolveTrustedBackendExecutable(
             path.join(appDataNpm, "node_modules", "pnpm", "dist", "pnpm.cjs"),
           ]
         : []),
+      ...pathEntries.flatMap((d) => [
+        path.join(d, "node_modules", "pnpm", "bin", "pnpm.cjs"),
+        path.join(d, "node_modules", "pnpm", "dist", "pnpm.cjs"),
+      ]),
     ];
     for (const script of scriptCandidates) {
-      if (await fileExists(script)) {
+      if (await trustedGlobalExecutableExists(script)) {
         return {
           backend,
           executable: process.execPath,
@@ -202,7 +222,7 @@ export async function resolveTrustedBackendExecutable(
   for (const dir of pathEntries) {
     for (const name of extCandidates) {
       const bin = path.join(dir, name);
-      if (await fileExists(bin)) {
+      if (await trustedGlobalExecutableExists(bin)) {
         return {
           backend,
           executable: bin,

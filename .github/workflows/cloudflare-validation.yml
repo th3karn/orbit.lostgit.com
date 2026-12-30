@@ -1,0 +1,49 @@
+name: Cloudflare Workers Validation
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate-cloudflare-build:
+    name: Validate Cloudflare Workers Build (vinext)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.31.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+      - name: Build @orbit/web workspace dependencies
+        run: pnpm run cf:deps
+      - name: Lint @orbit/web
+        run: pnpm lint:web
+      - name: Typecheck @orbit/web
+        run: pnpm typecheck:web
+      - name: Run @orbit/web unit tests
+        run: pnpm test:web:unit
+      - name: Build Cloudflare Worker bundle (vinext)
+        env:
+          NEXT_PUBLIC_SITE_URL: https://orbit.lostgit.com
+          NEXT_PUBLIC_APP_NAME: Orbit
+          NEXT_PUBLIC_GITHUB_REPO_URL: https://github.com/th3karn/orbit.lostgit.com
+          ORBIT_LOCAL_ONLY: "true"
+        run: pnpm --dir apps/web run build:vinext
+      - name: Report Worker bundle size
+        run: |
+          if [ -d "apps/web/.cloudflare" ]; then
+            du -sh apps/web/.cloudflare || true
+            ls -lh apps/web/.cloudflare/output/server/ 2>/dev/null || true
+          elif [ -d "apps/web/dist" ]; then
+            du -sh apps/web/dist || true
+          fi

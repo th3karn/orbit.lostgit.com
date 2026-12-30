@@ -30,6 +30,8 @@ jobs:
         run: pnpm lint
       - name: Typecheck
         run: pnpm typecheck
+      - name: Build shared packages
+        run: pnpm --filter "./packages/**" run build
       - name: Build CLI and packages
         run: pnpm build:cli
       - name: Build Web
@@ -55,6 +57,8 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Build shared packages
+        run: pnpm --filter "./packages/**" run build
       - name: Build CLI and packages
         run: pnpm build:cli
       - name: Run unit and integration tests
@@ -76,6 +80,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Install Chromium
         run: pnpm exec playwright install chromium --with-deps
+      - name: Build shared packages
+        run: pnpm --filter "./packages/**" run build
       - name: Build web
         run: pnpm build:web
       - name: Run Playwright E2E
