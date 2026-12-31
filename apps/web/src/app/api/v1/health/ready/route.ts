@@ -28,12 +28,16 @@ async function probeDatabaseAndSchema(): Promise<{
 
   try {
     // Lightweight read-only REST ping (no mutations, no secret leakage).
+    // New `sb_publishable_*` keys are NOT JWTs and must only be sent in `apikey`.
+    const restHeaders: Record<string, string> = {
+      apikey: serverEnv.publishableKey,
+    };
+    if (serverEnv.publishableKey.startsWith("eyJ")) {
+      restHeaders["Authorization"] = `Bearer ${serverEnv.publishableKey}`;
+    }
     const restResp = await fetch(`${serverEnv.supabaseUrl}/rest/v1/profiles?select=id&limit=0`, {
       method: "GET",
-      headers: {
-        apikey: serverEnv.publishableKey,
-        Authorization: `Bearer ${serverEnv.publishableKey}`,
-      },
+      headers: restHeaders,
       signal: controller.signal,
       cache: "no-store",
     });

@@ -20,14 +20,16 @@ export default defineConfig({
     },
     env: {
       ASSETS: bindings.assets(),
-      // Repository-owned production defaults (do NOT duplicate or override these in Cloudflare Dashboard).
-      // Build-time public vars (NEXT_PUBLIC_*) belong in Dashboard -> Settings -> Build -> Variables.
-      // Runtime secrets (SUPABASE_SECRET_KEY, GITHUB_APP_*) belong ONLY in Dashboard -> Settings -> Variables and Secrets.
-      // Local CLI/Desktop and local dev stay offline-capable via local env / .env.local (ORBIT_LOCAL_ONLY=true).
-      ORBIT_LOCAL_ONLY: bindings.text("false"),
-      ORBIT_PUBLIC_REGISTRATION_ENABLED: bindings.text("false"),
-      ORBIT_UNTRUSTED_EXECUTION_ENABLED: bindings.text("false"),
-      GITHUB_API_VERSION: bindings.text("2022-11-28"),
+      // Single-owner strategy: Cloudflare Dashboard owns ALL runtime variables & secrets
+      // (Workers & Pages -> orbit-lostgit-com -> Settings -> Variables and Secrets):
+      //   Non-secret vars: NEXT_PUBLIC_SITE_URL=https://orbit.lostgit.com, NEXT_PUBLIC_APP_NAME,
+      //     NEXT_PUBLIC_GITHUB_REPO_URL, NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+      //     GITHUB_APP_ID, GITHUB_APP_SLUG, GITHUB_APP_CLIENT_ID, GITHUB_API_VERSION=2022-11-28,
+      //     ORBIT_LOCAL_ONLY=false, ORBIT_PUBLIC_REGISTRATION_ENABLED=false, ORBIT_UNTRUSTED_EXECUTION_ENABLED=false
+      //   Secrets: SUPABASE_SECRET_KEY / SUPABASE_SERVICE_ROLE_KEY, GITHUB_APP_CLIENT_SECRET,
+      //     GITHUB_APP_PRIVATE_KEY, GITHUB_APP_WEBHOOK_SECRET
+      // Do NOT re-add bindings.text(...) here or `cf deploy` will abort on Dashboard var conflicts.
+      // Local CLI/Desktop and local dev stay offline-capable via local env / .env.local.
     },
   }),
 });
