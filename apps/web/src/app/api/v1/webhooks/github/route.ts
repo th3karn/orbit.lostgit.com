@@ -90,8 +90,14 @@ export async function POST(request: Request) {
   const action = typeof parsed["action"] === "string" ? parsed["action"] : null;
   const instObj = parsed["installation"] as { id?: unknown } | undefined;
   const repoObj = parsed["repository"] as { id?: unknown } | undefined;
-  const githubInstallationId = typeof instObj?.id === "number" ? instObj.id : null;
-  const githubRepositoryId = typeof repoObj?.id === "number" ? repoObj.id : null;
+  const githubInstallationId =
+    typeof instObj?.id === "number" && Number.isSafeInteger(instObj.id) && instObj.id > 0
+      ? instObj.id
+      : null;
+  const githubRepositoryId =
+    typeof repoObj?.id === "number" && Number.isSafeInteger(repoObj.id) && repoObj.id > 0
+      ? repoObj.id
+      : null;
 
   const admin = createOrbitAdminClient();
   if (!admin) {
@@ -111,18 +117,15 @@ export async function POST(request: Request) {
     githubRepositoryId,
     store: {
       async insertDeliveryAndEnqueueJob(rec) {
-        const { data, error } = await admin.rpc(
-          "orbit_github_enqueue_webhook" as never,
-          {
-            p_delivery_id: rec.deliveryId,
-            p_event_name: rec.eventName,
-            p_action: rec.action,
-            p_installation_id: rec.githubInstallationId,
-            p_repository_id: rec.githubRepositoryId,
-            p_job_type: rec.jobType,
-            p_dedup_key: rec.dedupKey,
-          } as never,
-        );
+        const { data, error } = await admin.rpc("orbit_github_enqueue_webhook", {
+          p_delivery_id: rec.deliveryId,
+          p_event_name: rec.eventName,
+          p_action: rec.action,
+          p_installation_id: rec.githubInstallationId,
+          p_repository_id: rec.githubRepositoryId,
+          p_job_type: rec.jobType,
+          p_dedup_key: rec.dedupKey,
+        });
         if (error || (data !== "inserted" && data !== "duplicate")) {
           throw new Error("Durable GitHub webhook enqueue failed.");
         }

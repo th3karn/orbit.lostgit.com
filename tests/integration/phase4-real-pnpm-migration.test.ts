@@ -246,9 +246,87 @@ describe("Phase 04 REAL npm + pnpm local-registry end-to-end integration", () =>
         backend: "pnpm",
         disableScripts: true,
         storeDir: isolatedStore,
+        // Force hardlink import so macOS APFS (which defaults to CoW clonefile with distinct inodes)
+        // actually exercises hard-link file identity sharing across projects.
+        extraEnv: { pnpm_config_package_import_method: "hardlink" },
       });
 
       for (const dir of [pA, pB, pV2]) {
+        const res = await runTrustedBackendCommand({
+          resolved: resolvedPnpm,
+          args: [
+            "install",
+            "--ignore-scripts",
+            "--ignore-pnpmfile",
+            "--ignore-workspace",
+            "--config.package-import-method=hardlink",
+            "--store-dir",
+            isolatedStore,
+            "--registry",
+            reg.url,
+          ],
+          cwd: dir,
+          env: pnpmEnv,
+        });
+        expect(res.exitCode, `pnpm install stderr: ${res.stderr}`).toBe(0);
+      }
+
+      // Multi-version isolation check (1.0.0 vs 2.0.0 simultaneously)
+      const pkgA = JSON.parse(
+        await fs.readFile(path.join(pA, "node_modules", "orbit-alpha", "package.json"), "utf8"),
+      );
+      const pkgV2 = JSON.parse(
+        await fs.readFile(path.join(pV2, "node_modules", "orbit-alpha", "package.json"), "utf8"),
+      );
+      expect(pkgA.version).toBe("1.0.0");
+      expect(pkgV2.version).toBe("2.0.0");
+
+      // Measure REAL hard-link sharing across pnpm-a and pnpm-b using independent bigint lstat oracle.
+      const shareRep = await measureDependencySharing({
+        projectId: null,
+        scopePath: root,
+        projectDirs: [pA, pB],
+        backend: "pnpm",
+        storePath: isolatedStore,
+      });
+      const statPayloadA = await fs.lstat(
+        path.join(pA, "node_modules", "orbit-alpha", "payload.bin"),
+        { bigint: true },
+      );
+      const statPayloadB = await fs.lstat(
+        path.join(pB, "node_modules", "orbit-alpha", "payload.bin"),
+        { bigint: true },
+      );
+      expect(
+        statPayloadA.dev === statPayloadB.dev && statPayloadA.ino === statPayloadB.ino,
+        `Expected matching (dev, ino) in explicit hardlink mode on ${process.platform} ` +
+          `(nlinkA=${statPayloadA.nlink}, nlinkB=${statPayloadB.nlink}, state=${shareRep.sharingState})`,
+      ).toBe(true);
+      expect(shareRep.sharingState).toBe("SHARED_FILE_IDENTITY_CONFIRMED");
+      expect(shareRep.sharedFileCount).toBeGreaterThan(0);
+
+      // SCENARIO 2: Default pnpm import mode verified against an independent filesystem oracle
+      // (allows APFS clonefile distinct inodes truthfully while never misclassifying them as hard links).
+      const pDefA = path.join(root, "pnpm-default-a");
+      const pDefB = path.join(root, "pnpm-default-b");
+      await Promise.all([
+        fs.mkdir(pDefA, { recursive: true }),
+        fs.mkdir(pDefB, { recursive: true }),
+      ]);
+      await fs.writeFile(
+        path.join(pDefA, "package.json"),
+        JSON.stringify({ name: "pnpm-default-a", dependencies: { "orbit-alpha": "1.0.0" } }),
+      );
+      await fs.writeFile(
+        path.join(pDefB, "package.json"),
+        JSON.stringify({ name: "pnpm-default-b", dependencies: { "orbit-alpha": "1.0.0" } }),
+      );
+      const defaultPnpmEnv = buildSanitizedSubprocessEnv({
+        backend: "pnpm",
+        disableScripts: true,
+        storeDir: isolatedStore,
+      });
+      for (const dir of [pDefA, pDefB]) {
         const res = await runTrustedBackendCommand({
           resolved: resolvedPnpm,
           args: [
@@ -262,31 +340,58 @@ describe("Phase 04 REAL npm + pnpm local-registry end-to-end integration", () =>
             reg.url,
           ],
           cwd: dir,
-          env: pnpmEnv,
+          env: defaultPnpmEnv,
         });
-        expect(res.exitCode).toBe(0);
+        expect(res.exitCode, `default pnpm install stderr: ${res.stderr}`).toBe(0);
       }
-
-      // Multi-version isolation check (1.0.0 vs 2.0.0 simultaneously)
-      const pkgA = JSON.parse(
-        await fs.readFile(path.join(pA, "node_modules", "orbit-alpha", "package.json"), "utf8"),
+      const defStatA = await fs.lstat(
+        path.join(pDefA, "node_modules", "orbit-alpha", "payload.bin"),
+        { bigint: true },
       );
-      const pkgV2 = JSON.parse(
-        await fs.readFile(path.join(pV2, "node_modules", "orbit-alpha", "package.json"), "utf8"),
+      const defStatB = await fs.lstat(
+        path.join(pDefB, "node_modules", "orbit-alpha", "payload.bin"),
+        { bigint: true },
       );
-      expect(pkgA.version).toBe("1.0.0");
-      expect(pkgV2.version).toBe("2.0.0");
-
-      // Measure REAL hard-link sharing across pnpm-a and pnpm-b
-      const shareRep = await measureDependencySharing({
+      const oracleShared =
+        (defStatA.dev === defStatB.dev && defStatA.ino === defStatB.ino) ||
+        defStatA.nlink > 1n ||
+        defStatB.nlink > 1n;
+      const defaultShareRep = await measureDependencySharing({
         projectId: null,
         scopePath: root,
-        projectDirs: [pA, pB],
+        projectDirs: [pDefA, pDefB],
         backend: "pnpm",
         storePath: isolatedStore,
       });
-      expect(shareRep.sharingState).toBe("SHARED_FILE_IDENTITY_CONFIRMED");
-      expect(shareRep.sharedFileCount).toBeGreaterThan(0);
+      expect(defaultShareRep.sharingState).toBe(
+        oracleShared ? "SHARED_FILE_IDENTITY_CONFIRMED" : "DISTINCT_FILE_IDENTITIES",
+      );
+
+      // SCENARIO 3: Distinct files with identical content MUST NEVER be reported as hard-link shared.
+      const copyA = path.join(root, "copy-a");
+      const copyB = path.join(root, "copy-b");
+      await Promise.all([
+        fs.mkdir(path.join(copyA, "node_modules", "same-bytes"), { recursive: true }),
+        fs.mkdir(path.join(copyB, "node_modules", "same-bytes"), { recursive: true }),
+      ]);
+      const identicalBytes = Buffer.alloc(16 * 1024, 0x5a);
+      await fs.writeFile(
+        path.join(copyA, "node_modules", "same-bytes", "data.bin"),
+        identicalBytes,
+      );
+      await fs.writeFile(
+        path.join(copyB, "node_modules", "same-bytes", "data.bin"),
+        identicalBytes,
+      );
+      const copyShareRep = await measureDependencySharing({
+        projectId: null,
+        scopePath: root,
+        projectDirs: [copyA, copyB],
+        backend: "npm",
+        storePath: null,
+      });
+      expect(copyShareRep.sharingState).toBe("DISTINCT_FILE_IDENTITIES");
+      expect(copyShareRep.sharedFileCount).toBe(0);
 
       // REAL isolated offline install verification
       const scanPnpm = await scanProjects({ root: pA, measureStorage: false });

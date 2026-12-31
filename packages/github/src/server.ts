@@ -438,4 +438,5 @@ export async function persistWebhookDeliveryAndEnqueue(params: {
   }
 }
 
+export * from "./token-vault.js";
 export * from "./index.js";

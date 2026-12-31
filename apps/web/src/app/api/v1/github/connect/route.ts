@@ -27,18 +27,15 @@ export async function POST(request: Request) {
     );
   }
 
-  const { error: stateErr } = await admin.rpc(
-    "orbit_github_create_state" as never,
-    {
-      p_state_hash: nonce.hashHex,
-      p_user_id: ctx.user.id,
-      p_session_id: ctx.requestId,
-      p_operation: body.data.operation,
-      p_organization_id: body.data.organizationId ?? null,
-      p_return_to: returnTo,
-      p_expires_at: expiresAtIso,
-    } as never,
-  );
+  const { error: stateErr } = await admin.rpc("orbit_github_create_state", {
+    p_state_hash: nonce.hashHex,
+    p_user_id: ctx.user.id,
+    p_session_id: ctx.requestId,
+    p_operation: body.data.operation,
+    p_organization_id: body.data.organizationId ?? null,
+    p_return_to: returnTo,
+    p_expires_at: expiresAtIso,
+  });
 
   if (stateErr) {
     return githubErrorResponse(

@@ -35,8 +35,9 @@ export async function measureDependencySharing(params: {
 
   const seenCount = new Map<string, number>();
   const fileSizes = new Map<string, bigint>();
-  const fileNlinks = new Map<string, number>();
+  const fileNlinks = new Map<string, bigint>();
   const identityProjects = new Map<string, Set<string>>();
+  let unknownIdentityFileCount = 0;
 
   const limitations: string[] = [];
 
@@ -62,7 +63,8 @@ export async function measureDependencySharing(params: {
         const full = path.join(current, entry.name);
         let st;
         try {
-          st = await fs.lstat(full);
+          // Use bigint stats so 64-bit NTFS/APFS inode numbers never lose precision above 2^53 - 1.
+          st = await fs.lstat(full, { bigint: true });
         } catch {
           continue;
         }
@@ -73,13 +75,18 @@ export async function measureDependencySharing(params: {
         }
         if (st.isFile()) {
           totalFileCount += 1;
-          const sz = BigInt(st.size);
+          const sz = st.size;
           totalLogical += sz;
-          const idKey = `${String(st.dev)}:${String(st.ino)}`;
+          if (st.ino <= 0n) {
+            unknownIdentityFileCount += 1;
+            continue;
+          }
+          const idKey = `${st.dev.toString(10)}:${st.ino.toString(10)}`;
           const prevCount = seenCount.get(idKey) ?? 0;
           seenCount.set(idKey, prevCount + 1);
           fileSizes.set(idKey, sz);
-          fileNlinks.set(idKey, Math.max(fileNlinks.get(idKey) ?? 0, st.nlink));
+          const prevNlink = fileNlinks.get(idKey) ?? 0n;
+          fileNlinks.set(idKey, st.nlink > prevNlink ? st.nlink : prevNlink);
           let projs = identityProjects.get(idKey);
           if (!projs) {
             projs = new Set();
@@ -97,23 +104,29 @@ export async function measureDependencySharing(params: {
   for (const [idKey, size] of fileSizes.entries()) {
     uniqueLogical += size;
     const obsCount = seenCount.get(idKey) ?? 1;
-    const nlink = fileNlinks.get(idKey) ?? 1;
+    const nlink = fileNlinks.get(idKey) ?? 1n;
     const projSet = identityProjects.get(idKey);
 
     if (projSet && projSet.size > 1) {
       observedMultiProjectSharing = true;
     }
 
-    if (nlink > 1 || obsCount > 1) {
+    if (nlink > 1n || obsCount > 1) {
       sharedFileCount += obsCount;
       sharedLogical += size;
-      if (nlink > obsCount) {
+      if (nlink > BigInt(obsCount)) {
         externalLinkCount += 1;
       }
     } else {
       distinctFileCount += obsCount;
       distinctLogical += size;
     }
+  }
+
+  if (unknownIdentityFileCount > 0) {
+    limitations.push(
+      `${unknownIdentityFileCount} file(s) returned inode 0 (unavailable identity); excluded from hard-link sharing claims.`,
+    );
   }
 
   let sameVolumeStore: boolean | null = null;
@@ -131,11 +144,11 @@ export async function measureDependencySharing(params: {
     limitations.push(`Sharing measurement capped at ${maxFiles} files.`);
   }
   limitations.push(
-    "Hard-link identity sharing (`nlink > 1`) is measured via Node.js lstat `(dev, ino)`. Copy-on-write clones with distinct inodes cannot be distinguished portably without OS-specific extent APIs.",
+    "Hard-link identity sharing (`nlink > 1`) is measured via Node.js lstat `(dev, ino)`. Copy-on-write clones (such as macOS APFS `clonefile` when `package-import-method=auto`) use distinct inodes and cannot be distinguished from copies portably without OS-specific extent APIs.",
   );
 
   let sharingState: SharingState;
-  if (totalFileCount === 0) {
+  if (totalFileCount === 0 || (sharedFileCount === 0 && distinctFileCount === 0)) {
     sharingState = "SHARING_UNKNOWN";
   } else if (sharedFileCount > 0) {
     sharingState = "SHARED_FILE_IDENTITY_CONFIRMED";

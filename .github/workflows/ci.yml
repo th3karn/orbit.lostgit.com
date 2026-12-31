@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   quality:
     name: Format, Lint, Typecheck & Build
@@ -112,3 +116,23 @@ jobs:
         run: cargo clippy -p orbit-contracts -p orbit-platform -p orbit-filesystem -p orbit-scanner -p orbit-storage -p orbit-duplicates -p orbit-indexer -p orbit-runtime -p orbit-watcher -p orbit-core -p orbit-bridge -p orbit-engine --all-targets -- -D warnings
       - name: Run Rust unit tests
         run: cargo test -p orbit-contracts -p orbit-platform -p orbit-filesystem -p orbit-scanner -p orbit-storage -p orbit-duplicates -p orbit-indexer -p orbit-runtime -p orbit-watcher -p orbit-core -p orbit-bridge -p orbit-engine
+
+  ci-gate:
+    name: Required CI Gate
+    needs: [quality, unit-and-integration, browser-e2e, rust-checks]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify every mandatory job succeeded
+        run: |
+          echo "quality=${{ needs.quality.result }}"
+          echo "unit-and-integration=${{ needs.unit-and-integration.result }}"
+          echo "browser-e2e=${{ needs.browser-e2e.result }}"
+          echo "rust-checks=${{ needs.rust-checks.result }}"
+          for r in "${{ needs.quality.result }}" "${{ needs.unit-and-integration.result }}" "${{ needs.browser-e2e.result }}" "${{ needs.rust-checks.result }}"; do
+            if [ "$r" != "success" ]; then
+              echo "::error::Mandatory CI dependency finished with state: $r"
+              exit 1
+            fi
+          done
+          echo "All mandatory CI jobs succeeded."

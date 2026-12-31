@@ -57,14 +57,11 @@ export async function GET(request: Request) {
     expectedUserId: userData.user.id,
     store: {
       async findByHash(stateHash) {
-        const { data, error } = await admin.rpc(
-          "orbit_github_find_state" as never,
-          {
-            p_state_hash: stateHash,
-            p_user_id: userData.user.id,
-            p_install: false,
-          } as never,
-        );
+        const { data, error } = await admin.rpc("orbit_github_find_state", {
+          p_state_hash: stateHash,
+          p_user_id: userData.user.id,
+          p_install: false,
+        });
         if (error || !data) return null;
         const row = data as Record<string, unknown>;
         return {
@@ -78,15 +75,12 @@ export async function GET(request: Request) {
         };
       },
       async consumeAtomically(stateHash, consumedAtIso) {
-        const { data, error } = await admin.rpc(
-          "orbit_github_consume_state" as never,
-          {
-            p_state_hash: stateHash,
-            p_user_id: userData.user.id,
-            p_install: false,
-            p_consumed_at: consumedAtIso,
-          } as never,
-        );
+        const { data, error } = await admin.rpc("orbit_github_consume_state", {
+          p_state_hash: stateHash,
+          p_user_id: userData.user.id,
+          p_install: false,
+          p_consumed_at: consumedAtIso,
+        });
         return !error && data === true;
       },
     },
