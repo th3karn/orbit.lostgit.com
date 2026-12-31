@@ -20,16 +20,23 @@ export default defineConfig({
     },
     env: {
       ASSETS: bindings.assets(),
-      // Single-owner strategy: Cloudflare Dashboard owns ALL runtime variables & secrets
-      // (Workers & Pages -> orbit-lostgit-com -> Settings -> Variables and Secrets):
-      //   Non-secret vars: NEXT_PUBLIC_SITE_URL=https://orbit.lostgit.com, NEXT_PUBLIC_APP_NAME,
-      //     NEXT_PUBLIC_GITHUB_REPO_URL, NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
-      //     GITHUB_APP_ID, GITHUB_APP_SLUG, GITHUB_APP_CLIENT_ID, GITHUB_API_VERSION=2022-11-28,
-      //     ORBIT_LOCAL_ONLY=false, ORBIT_PUBLIC_REGISTRATION_ENABLED=false, ORBIT_UNTRUSTED_EXECUTION_ENABLED=false
-      //   Secrets: SUPABASE_SECRET_KEY / SUPABASE_SERVICE_ROLE_KEY, GITHUB_APP_CLIENT_SECRET,
-      //     GITHUB_APP_PRIVATE_KEY, GITHUB_APP_WEBHOOK_SECRET
-      // Do NOT re-add bindings.text(...) here or `cf deploy` will abort on Dashboard var conflicts.
-      // Local CLI/Desktop and local dev stay offline-capable via local env / .env.local.
+      // Exact match to Cloudflare Dashboard non-secret runtime `vars` (prevents `cf deploy` conflicts without `--force`).
+      // Secrets (SUPABASE_SECRET_KEY, SUPABASE_SERVICE_ROLE_KEY, GITHUB_APP_CLIENT_SECRET,
+      // GITHUB_APP_PRIVATE_KEY, GITHUB_APP_WEBHOOK_SECRET) stay EXCLUSIVELY in Dashboard Secrets.
+      GITHUB_API_VERSION: bindings.text("2022-11-28"),
+      GITHUB_APP_CLIENT_ID: bindings.text("Iv23liyfvpBRs1tbLBUh"),
+      GITHUB_APP_ID: bindings.text("6453905"),
+      GITHUB_APP_SLUG: bindings.text("orbit-by-lostgit"),
+      NEXT_PUBLIC_APP_NAME: bindings.text("Orbit"),
+      NEXT_PUBLIC_GITHUB_REPO_URL: bindings.text("https://github.com/th3karn/orbit.lostgit.com"),
+      NEXT_PUBLIC_SITE_URL: bindings.text("https://orbit.lostgit.com"),
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: bindings.text(
+        "sb_publishable_wafyztSpHgoXI-JIWqUMGQ_ZBQZm-0p",
+      ),
+      NEXT_PUBLIC_SUPABASE_URL: bindings.text("https://hswgyiyeewjcedmzxxei.supabase.co"),
+      ORBIT_LOCAL_ONLY: bindings.text("false"),
+      ORBIT_PUBLIC_REGISTRATION_ENABLED: bindings.text("false"),
+      ORBIT_UNTRUSTED_EXECUTION_ENABLED: bindings.text("false"),
     },
   }),
 });
