@@ -6,15 +6,20 @@ import { usePathname } from "next/navigation";
 import {
   Activity,
   Boxes,
+  ChevronDown,
   FolderGit2,
+  GitBranch,
   HardDrive,
   LayoutDashboard,
+  LogOut,
   Menu,
   Settings,
   Terminal,
   User,
+  UserCircle,
   X,
 } from "lucide-react";
+import type { CloudRuntimeState } from "@orbit/auth";
 import { ORBIT_BRAND } from "@orbit/config";
 import {
   Badge,
@@ -23,6 +28,12 @@ import {
   BreadcrumbList,
   BreadcrumbPage,
   BreadcrumbSeparator,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
   OrbitLogo,
   SearchInput,
   Sidebar,
@@ -35,6 +46,22 @@ import {
   ThemeSwitcher,
   cn,
 } from "@orbit/ui";
+import { createOrbitBrowserClient, type BrowserSupabasePublicConfig } from "@/lib/supabase/client";
+
+export interface DashboardShellUser {
+  readonly id: string;
+  readonly email: string | null;
+  readonly displayName: string;
+  readonly username: string | null;
+  readonly accountStatus: "ACTIVE" | "DELETION_PENDING" | "SUSPENDED";
+}
+
+interface DashboardShellProps {
+  readonly children: React.ReactNode;
+  readonly cloudState?: CloudRuntimeState;
+  readonly publicConfig?: BrowserSupabasePublicConfig | null;
+  readonly sessionUser?: DashboardShellUser | null;
+}
 
 const DASHBOARD_NAV = [
   { href: "/app", label: "Overview", icon: LayoutDashboard },
@@ -42,18 +69,56 @@ const DASHBOARD_NAV = [
   { href: "/app/dependencies", label: "Dependencies", icon: Boxes },
   { href: "/app/projects", label: "Projects", icon: FolderGit2 },
   { href: "/app/activity", label: "Activity", icon: Activity },
+  { href: "/app/profile", label: "Profile", icon: UserCircle },
   { href: "/app/settings", label: "Settings", icon: Settings },
 ] as const;
 
-export function DashboardShell({ children }: { children: React.ReactNode }) {
+function computeInitials(label: string): string {
+  const parts = label
+    .trim()
+    .split(/[\s._-]+/)
+    .filter(Boolean);
+  if (parts.length === 0) return "OD";
+  if (parts.length === 1) return (parts[0] ?? "OD").slice(0, 2).toUpperCase();
+  return `${parts[0]?.[0] ?? ""}${parts[1]?.[0] ?? ""}`.toUpperCase();
+}
+
+export function DashboardShell({
+  children,
+  cloudState = "CLOUD_NOT_CONFIGURED",
+  publicConfig = null,
+  sessionUser = null,
+}: DashboardShellProps) {
   const pathname = usePathname();
   const [filter, setFilter] = React.useState("");
   const [mobileOpen, setMobileOpen] = React.useState(false);
+  const [signingOut, setSigningOut] = React.useState(false);
 
   const activeItem = DASHBOARD_NAV.find((item) => item.href === pathname);
   const filteredNav = filter.trim()
     ? DASHBOARD_NAV.filter((item) => item.label.toLowerCase().includes(filter.trim().toLowerCase()))
     : DASHBOARD_NAV;
+
+  async function handleSignOut() {
+    setSigningOut(true);
+    try {
+      const supabase = createOrbitBrowserClient(publicConfig);
+      if (supabase) {
+        await supabase.auth.signOut();
+      }
+      window.location.assign("/login");
+    } finally {
+      setSigningOut(false);
+    }
+  }
+
+  const footerBadge = sessionUser ? (
+    <Badge variant="success">Cloud Connected</Badge>
+  ) : cloudState === "CLOUD_CONFIGURED" ? (
+    <Badge variant="neutral">Cloud Ready</Badge>
+  ) : (
+    <Badge variant="warning">Local Only</Badge>
+  );
 
   return (
     <div className="flex min-h-screen bg-[var(--orbit-bg)]">
@@ -98,7 +163,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
         <SidebarFooter className="flex items-center justify-between text-xs text-[var(--orbit-fg-muted)]">
           <span>v{ORBIT_BRAND.version}</span>
-          <Badge variant="warning">Local Only</Badge>
+          {footerBadge}
         </SidebarFooter>
       </Sidebar>
 
@@ -149,13 +214,76 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               className="hidden sm:flex w-44"
             />
             <ThemeSwitcher />
-            <Link
-              href="/login"
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--orbit-border)] px-2.5 text-xs text-[var(--orbit-fg-muted)] hover:text-[var(--orbit-fg)]"
-            >
-              <User className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Not signed in</span>
-            </Link>
+            {sessionUser ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label="Open user profile menu"
+                    className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-md border border-[var(--orbit-border)] bg-[var(--orbit-surface)] px-2 text-xs text-[var(--orbit-fg)] transition-colors hover:bg-[var(--orbit-elevated)]"
+                  >
+                    <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[var(--orbit-accent)] text-[10px] font-semibold text-white">
+                      {computeInitials(sessionUser.displayName)}
+                    </span>
+                    <span className="hidden max-w-[120px] truncate font-medium sm:inline">
+                      {sessionUser.displayName}
+                    </span>
+                    <ChevronDown className="h-3 w-3 text-[var(--orbit-fg-muted)]" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-56">
+                  <DropdownMenuLabel className="space-y-0.5 font-normal">
+                    <p className="truncate text-xs font-semibold text-[var(--orbit-fg)]">
+                      {sessionUser.displayName}
+                    </p>
+                    {sessionUser.email ? (
+                      <p className="truncate text-[11px] text-[var(--orbit-fg-muted)]">
+                        {sessionUser.email}
+                      </p>
+                    ) : null}
+                  </DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem asChild>
+                    <Link href="/app/profile">
+                      <UserCircle className="h-4 w-4" />
+                      <span>Profile</span>
+                    </Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem asChild>
+                    <Link href="/app/github">
+                      <GitBranch className="h-4 w-4" />
+                      <span>GitHub</span>
+                    </Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem asChild>
+                    <Link href="/app/settings">
+                      <Settings className="h-4 w-4" />
+                      <span>Settings</span>
+                    </Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    disabled={signingOut}
+                    onSelect={(e) => {
+                      e.preventDefault();
+                      void handleSignOut();
+                    }}
+                    className="text-[var(--orbit-error)] focus:text-[var(--orbit-error)]"
+                  >
+                    <LogOut className="h-4 w-4" />
+                    <span>{signingOut ? "Signing out..." : "Sign out"}</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : (
+              <Link
+                href="/login"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--orbit-border)] px-2.5 text-xs text-[var(--orbit-fg-muted)] hover:text-[var(--orbit-fg)]"
+              >
+                <User className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Not signed in</span>
+              </Link>
+            )}
           </div>
         </header>
 

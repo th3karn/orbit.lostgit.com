@@ -1,5 +1,7 @@
+import { redirect } from "next/navigation";
+import { sanitizeRedirectPath } from "@orbit/auth";
 import { LoginForm } from "@/components/auth-forms";
-import { getPublicSupabaseEnv } from "@/lib/supabase/env";
+import { getServerSessionSnapshot } from "@/lib/supabase/session";
 
 export const dynamic = "force-dynamic";
 
@@ -12,17 +14,19 @@ export default async function LoginPage({
 }: {
   searchParams: Promise<{ next?: string }>;
 }) {
-  const env = getPublicSupabaseEnv();
   const params = await searchParams;
-  const publicConfig =
-    env.state === "CLOUD_CONFIGURED" && env.supabaseUrl && env.publishableKey
-      ? { supabaseUrl: env.supabaseUrl, publishableKey: env.publishableKey }
-      : null;
+  const safeNext = sanitizeRedirectPath(params.next, "/app");
+  const session = await getServerSessionSnapshot();
+
+  if (session.user) {
+    redirect(safeNext);
+  }
+
   return (
     <LoginForm
-      cloudState={env.state}
-      publicConfig={publicConfig}
-      {...(params.next ? { nextPath: params.next } : {})}
+      cloudState={session.cloudState}
+      publicConfig={session.publicConfig}
+      {...(params.next ? { nextPath: safeNext } : {})}
     />
   );
 }
