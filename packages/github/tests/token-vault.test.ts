@@ -102,8 +102,11 @@ describe("@orbit/github/server AES-256-GCM token vault", () => {
 
     // Tampered ciphertext fails authentication.
     const parts = envelope.split(":");
-    const flipped = `${parts[4]!.slice(0, -1)}${parts[4]!.endsWith("A") ? "B" : "A"}`;
-    const tampered = [...parts.slice(0, 4), flipped].join(":");
+    // Change a byte directly: the final base64url character can contain unused bits.
+    const ciphertext = Buffer.from(parts[4]!, "base64url");
+    ciphertext[0] = ciphertext[0]! ^ 1;
+    parts[4] = ciphertext.toString("base64url");
+    const tampered = parts.join(":");
     expect(decryptVaultCredential({ envelope: tampered, context: ctx, keys: keyRing })).toEqual({
       ok: false,
       code: "AUTHENTICATION_FAILED",
