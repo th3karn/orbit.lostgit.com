@@ -31,11 +31,19 @@ import {
   CardTitle,
   Input,
 } from "@orbit/ui";
-import { createOrbitBrowserClient } from "@/lib/supabase/client";
+import { createOrbitBrowserClient, type BrowserSupabasePublicConfig } from "@/lib/supabase/client";
 
 interface CloudStatusProps {
   readonly cloudState: CloudRuntimeState;
+  readonly publicConfig?: BrowserSupabasePublicConfig | null;
   readonly nextPath?: string;
+}
+
+function browserUnavailableMessage(cloudState: CloudRuntimeState): string {
+  if (cloudState === "CLOUD_CONFIGURED") {
+    return "Browser authentication client is unavailable. Please reload after confirming public Supabase configuration.";
+  }
+  return describeCloudState(cloudState);
 }
 
 function CloudStatusBanner({ cloudState }: { cloudState: CloudRuntimeState }) {
@@ -53,7 +61,7 @@ function CloudStatusBanner({ cloudState }: { cloudState: CloudRuntimeState }) {
   );
 }
 
-export function LoginForm({ cloudState, nextPath }: CloudStatusProps) {
+export function LoginForm({ cloudState, publicConfig, nextPath }: CloudStatusProps) {
   const configured = cloudState === "CLOUD_CONFIGURED";
   const safeNext = sanitizeRedirectPath(nextPath, "/app");
   const [email, setEmail] = React.useState("");
@@ -73,9 +81,9 @@ export function LoginForm({ cloudState, nextPath }: CloudStatusProps) {
       return;
     }
 
-    const supabase = createOrbitBrowserClient();
+    const supabase = createOrbitBrowserClient(publicConfig);
     if (!supabase) {
-      setError(describeCloudState(cloudState));
+      setError(browserUnavailableMessage(cloudState));
       return;
     }
 
@@ -98,9 +106,9 @@ export function LoginForm({ cloudState, nextPath }: CloudStatusProps) {
 
   async function signInWithOAuth(provider: "github" | "google") {
     setError(null);
-    const supabase = createOrbitBrowserClient();
+    const supabase = createOrbitBrowserClient(publicConfig);
     if (!supabase) {
-      setError(describeCloudState(cloudState));
+      setError(browserUnavailableMessage(cloudState));
       return;
     }
     const callbackUrl = `${window.location.origin}/auth/callback?next=${encodeURIComponent(safeNext)}`;
@@ -220,7 +228,7 @@ export function LoginForm({ cloudState, nextPath }: CloudStatusProps) {
   );
 }
 
-export function SignupForm({ cloudState }: CloudStatusProps) {
+export function SignupForm({ cloudState, publicConfig }: CloudStatusProps) {
   const configured = cloudState === "CLOUD_CONFIGURED";
   const [displayName, setDisplayName] = React.useState("");
   const [email, setEmail] = React.useState("");
@@ -241,9 +249,9 @@ export function SignupForm({ cloudState }: CloudStatusProps) {
       return;
     }
 
-    const supabase = createOrbitBrowserClient();
+    const supabase = createOrbitBrowserClient(publicConfig);
     if (!supabase) {
-      setError(describeCloudState(cloudState));
+      setError(browserUnavailableMessage(cloudState));
       return;
     }
 
@@ -381,7 +389,7 @@ export function SignupForm({ cloudState }: CloudStatusProps) {
   );
 }
 
-export function ForgotPasswordForm({ cloudState }: CloudStatusProps) {
+export function ForgotPasswordForm({ cloudState, publicConfig }: CloudStatusProps) {
   const configured = cloudState === "CLOUD_CONFIGURED";
   const [email, setEmail] = React.useState("");
   const [submitting, setSubmitting] = React.useState(false);
@@ -397,9 +405,9 @@ export function ForgotPasswordForm({ cloudState }: CloudStatusProps) {
       setError(parsed.error.issues[0]?.message ?? "Enter a valid email address.");
       return;
     }
-    const supabase = createOrbitBrowserClient();
+    const supabase = createOrbitBrowserClient(publicConfig);
     if (!supabase) {
-      setError(describeCloudState(cloudState));
+      setError(browserUnavailableMessage(cloudState));
       return;
     }
     setSubmitting(true);
@@ -476,7 +484,7 @@ export function ForgotPasswordForm({ cloudState }: CloudStatusProps) {
   );
 }
 
-export function ResetPasswordForm({ cloudState }: CloudStatusProps) {
+export function ResetPasswordForm({ cloudState, publicConfig }: CloudStatusProps) {
   const configured = cloudState === "CLOUD_CONFIGURED";
   const [password, setPassword] = React.useState("");
   const [confirmPassword, setConfirmPassword] = React.useState("");
@@ -493,9 +501,9 @@ export function ResetPasswordForm({ cloudState }: CloudStatusProps) {
       setError(parsed.error.issues[0]?.message ?? "Passwords must match.");
       return;
     }
-    const supabase = createOrbitBrowserClient();
+    const supabase = createOrbitBrowserClient(publicConfig);
     if (!supabase) {
-      setError(describeCloudState(cloudState));
+      setError(browserUnavailableMessage(cloudState));
       return;
     }
     setSubmitting(true);
