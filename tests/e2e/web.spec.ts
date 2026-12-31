@@ -77,7 +77,12 @@ test.describe("Orbit Web E2E & Responsive Verification", () => {
 
     const ready = await request.get("/api/v1/health/ready");
     expect(ready.status()).toBe(200);
-    expect((await ready.json()).schemaTarget).toBe("0011_self_host_and_operations");
+    const readyJson = await ready.json();
+    expect(readyJson.schemaTarget).toBe("0014_security_hardening_and_rls_fixes");
+    expect(readyJson.schema.status).toBe("not_configured");
+    expect(readyJson.database.status).toBe("not_configured");
+    expect(readyJson.checks.untrustedExecution).toBe("disabled");
+    expect(readyJson.checks.publicRegistration).toBe("disabled");
 
     const infra = await request.get("/api/v1/admin/infrastructure");
     expect(infra.status()).toBe(503);

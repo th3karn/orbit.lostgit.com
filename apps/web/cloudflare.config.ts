@@ -20,9 +20,11 @@ export default defineConfig({
     },
     env: {
       ASSETS: bindings.assets(),
-      // Safe plain-text defaults retained across redeployments.
-      // Override secrets (SUPABASE_SECRET_KEY, GITHUB_APP_*) strictly in Cloudflare Dashboard.
-      ORBIT_LOCAL_ONLY: bindings.text("true"),
+      // Repository-owned production defaults (do NOT duplicate or override these in Cloudflare Dashboard).
+      // Build-time public vars (NEXT_PUBLIC_*) belong in Dashboard -> Settings -> Build -> Variables.
+      // Runtime secrets (SUPABASE_SECRET_KEY, GITHUB_APP_*) belong ONLY in Dashboard -> Settings -> Variables and Secrets.
+      // Local CLI/Desktop and local dev stay offline-capable via local env / .env.local (ORBIT_LOCAL_ONLY=true).
+      ORBIT_LOCAL_ONLY: bindings.text("false"),
       ORBIT_PUBLIC_REGISTRATION_ENABLED: bindings.text("false"),
       ORBIT_UNTRUSTED_EXECUTION_ENABLED: bindings.text("false"),
       GITHUB_API_VERSION: bindings.text("2022-11-28"),

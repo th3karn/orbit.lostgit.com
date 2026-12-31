@@ -8,10 +8,12 @@ import {
   buildScopedCacheKey,
   computeBackoffDelayMs,
   evaluatePrivateRepositoryAccess,
+  normalizePrivateKeyPem,
   normalizeRepoRelativePath,
   parseRateLimitHeaders,
   resolveGitHubAppEnv,
   sanitizeGitHubErrorText,
+  toPublicGitHubEnvStatus,
   validateAuthorizationStateRecord,
   isSensitiveRepoFilePath,
 } from "../src/index.js";
@@ -48,6 +50,26 @@ describe("@orbit/github env resolution & secret protection", () => {
       GITHUB_API_VERSION: "2022-11-28",
     });
     expect(full.state).toBe("CONFIGURED");
+    expect(JSON.stringify(toPublicGitHubEnvStatus(full))).not.toContain("PRIVATE KEY");
+    expect(JSON.stringify(toPublicGitHubEnvStatus(full))).not.toContain("test-secret");
+  });
+
+  it("normalizes escaped, CRLF, quoted, PKCS#1 RSA, and PKCS#8 PEM keys without accepting malformed input", () => {
+    const rsa = normalizePrivateKeyPem(
+      '"-----BEGIN RSA PRIVATE KEY-----\\r\\nLINE1\\r\\nLINE2\\r\\n-----END RSA PRIVATE KEY-----"',
+    );
+    expect(rsa).toBe(
+      "-----BEGIN RSA PRIVATE KEY-----\nLINE1\nLINE2\n-----END RSA PRIVATE KEY-----",
+    );
+
+    const pkcs8 = normalizePrivateKeyPem(
+      "'-----BEGIN PRIVATE KEY-----\\nABC\\n-----END PRIVATE KEY-----'",
+    );
+    expect(pkcs8).toBe("-----BEGIN PRIVATE KEY-----\nABC\n-----END PRIVATE KEY-----");
+
+    expect(normalizePrivateKeyPem("-----BEGIN PRIVATE KEY-----\nTRUNCATED")).toBeNull();
+    expect(normalizePrivateKeyPem("not-a-key")).toBeNull();
+    expect(normalizePrivateKeyPem("")).toBeNull();
   });
 
   it("redacts tokens and rejects traversal or sensitive paths", () => {

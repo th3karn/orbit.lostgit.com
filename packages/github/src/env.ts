@@ -36,12 +36,28 @@ const REQUIRED_KEYS = [
 ] as const;
 
 export function normalizePrivateKeyPem(raw: string | undefined): string | null {
-  const trimmed = raw?.trim();
-  if (!trimmed) {
+  let value = raw?.trim();
+  if (!value) {
     return null;
   }
-  const normalized = trimmed.replace(/\\n/g, "\n");
-  if (!normalized.includes("PRIVATE KEY-----")) {
+  // Strip matching surrounding quotes when pasted from .env files into dashboards.
+  if (
+    (value.startsWith('"') && value.endsWith('"')) ||
+    (value.startsWith("'") && value.endsWith("'"))
+  ) {
+    value = value.slice(1, -1).trim();
+  }
+  const normalized = value
+    .replace(/\\r\\n/g, "\n")
+    .replace(/\r\n/g, "\n")
+    .replace(/\\n/g, "\n");
+  const isPkcs8 =
+    normalized.includes("-----BEGIN PRIVATE KEY-----") &&
+    normalized.includes("-----END PRIVATE KEY-----");
+  const isPkcs1Rsa =
+    normalized.includes("-----BEGIN RSA PRIVATE KEY-----") &&
+    normalized.includes("-----END RSA PRIVATE KEY-----");
+  if (!isPkcs8 && !isPkcs1Rsa) {
     return null;
   }
   return normalized;

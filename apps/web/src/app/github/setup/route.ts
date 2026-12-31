@@ -94,10 +94,21 @@ export async function GET(request: Request) {
     return clearCookieRedirect(`/app/github/installations?status=${validation.code.toLowerCase()}`);
   }
 
+  const rawInstallationId = url.searchParams.get("installation_id")?.trim() ?? null;
+  if (rawInstallationId && !/^\d{1,20}$/.test(rawInstallationId)) {
+    return clearCookieRedirect("/app/github/installations?status=invalid_installation_id");
+  }
+
+  // SECURITY: Never bind `installation_id` from a browser redirect alone.
+  // Authoritative binding requires GET /user/installations using a verified server-stored user token
+  // (encrypted credential vault integration pending live Phase 04 credentials).
   const next = new URL("/app/github/installations", url.origin);
   next.searchParams.set(
     "status",
     setupAction === "request" ? "approval_pending" : "verification_required",
   );
+  if (rawInstallationId) {
+    next.searchParams.set("pending_installation_id", rawInstallationId);
+  }
   return clearCookieRedirect(`${next.pathname}${next.search}`);
 }

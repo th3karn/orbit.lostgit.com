@@ -4,17 +4,109 @@ import { describe, expect, it } from "vitest";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
 const migrationsDir = path.join(repoRoot, "supabase", "migrations");
+const setupSqlPath = path.join(
+  repoRoot,
+  "supabase",
+  "setup",
+  "Orbit-Complete-Database-0001-0014.sql",
+);
 const configTomlPath = path.join(repoRoot, "supabase", "config.toml");
 
 function readMigrations(): Array<{ name: string; content: string }> {
   return fs
     .readdirSync(migrationsDir)
-    .filter((f) => f.endsWith(".sql"))
     .sort()
     .map((name) => ({
       name,
       content: fs.readFileSync(path.join(migrationsDir, name), "utf8"),
     }));
+}
+
+/**
+ * Strips SQL `--` and nested `/* ... *\/` comments while keeping single-quoted
+ * and dollar-quoted (`$$...$$` / `$tag$...$tag$`) literals intact.
+ */
+function stripSqlComments(sql: string): string {
+  let out = "";
+  let i = 0;
+  let blockDepth = 0;
+  let inSingleQuote = false;
+  let dollarTag: string | null = null;
+
+  while (i < sql.length) {
+    const ch = sql[i]!;
+    const next = sql[i + 1] ?? "";
+
+    if (blockDepth > 0) {
+      if (ch === "/" && next === "*") {
+        blockDepth++;
+        i += 2;
+      } else if (ch === "*" && next === "/") {
+        blockDepth--;
+        i += 2;
+      } else {
+        if (ch === "\n") out += "\n";
+        i++;
+      }
+      continue;
+    }
+
+    if (dollarTag !== null) {
+      if (sql.startsWith(dollarTag, i)) {
+        out += dollarTag;
+        i += dollarTag.length;
+        dollarTag = null;
+      } else {
+        out += ch;
+        i++;
+      }
+      continue;
+    }
+
+    if (inSingleQuote) {
+      out += ch;
+      if (ch === "'" && next === "'") {
+        out += next;
+        i += 2;
+      } else if (ch === "'") {
+        inSingleQuote = false;
+        i++;
+      } else {
+        i++;
+      }
+      continue;
+    }
+
+    if (ch === "-" && next === "-") {
+      while (i < sql.length && sql[i] !== "\n") i++;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      blockDepth = 1;
+      i += 2;
+      continue;
+    }
+    if (ch === "'") {
+      inSingleQuote = true;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === "$") {
+      const tagMatch = /^\$[A-Za-z_]*\$/.exec(sql.slice(i));
+      if (tagMatch) {
+        dollarTag = tagMatch[0];
+        out += dollarTag;
+        i += dollarTag.length;
+        continue;
+      }
+    }
+
+    out += ch;
+    i++;
+  }
+
+  return out;
 }
 
 function collectTsFiles(dir: string): string[] {
@@ -30,15 +122,55 @@ function collectTsFiles(dir: string): string[] {
   return out;
 }
 
+function extractFunctionHeaders(executableSql: string): Array<{ name: string; header: string }> {
+  const headers: Array<{ name: string; header: string }> = [];
+  const fnRe = /\bcreate\s+(?:or\s+replace\s+)?function\s+([\w.]+)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = fnRe.exec(executableSql)) !== null) {
+    const start = match.index;
+    const asMatch = /\bas\s+\$[A-Za-z_]*\$/i.exec(executableSql.slice(start));
+    if (asMatch) {
+      headers.push({
+        name: match[1]!,
+        header: executableSql.slice(start, start + asMatch.index),
+      });
+    }
+  }
+  return headers;
+}
+
+function findOrderingIssue(files: readonly string[]): string | null {
+  const seen = new Set<number>();
+  let expected = 1;
+  for (const file of files) {
+    const m = /^(\d{4})_[a-z0-9_]+\.sql$/.exec(file);
+    if (!m) return `Unexpected non-numbered file in migrations/: ${file}`;
+    const version = Number.parseInt(m[1]!, 10);
+    if (seen.has(version)) return `Duplicate migration version prefix: ${m[1]}`;
+    if (version !== expected) {
+      return `Expected migration ${String(expected).padStart(4, "0")} but found ${file}`;
+    }
+    seen.add(version);
+    expected++;
+  }
+  return null;
+}
+
 describe("Supabase migration static security & integrity audit (0001..0014)", () => {
   const migrations = readMigrations();
-  const combined = migrations.map((m) => `-- ${m.name}\n${m.content}`).join("\n\n");
+  const combinedRaw = migrations.map((m) => `-- ${m.name}\n${m.content}`).join("\n\n");
+  const combinedExec = migrations.map((m) => stripSqlComments(m.content)).join("\n\n");
 
-  it("has sequentially unique migration prefixes with zero duplicates", () => {
-    const prefixes = migrations.map((m) => m.name.slice(0, 4));
-    expect(new Set(prefixes).size).toBe(prefixes.length);
-    expect(prefixes[0]).toBe("0001");
-    expect(prefixes.at(-1)).toBe("0014");
+  it("contains exactly numbered contiguous migrations 0001..0014 and keeps combined SQL in supabase/setup", () => {
+    const files = migrations.map((m) => m.name);
+    expect(findOrderingIssue(files)).toBeNull();
+    expect(files.length).toBe(14);
+    expect(files[0]).toBe("0001_phase1_boundary.sql");
+    expect(files.at(-1)).toBe("0014_security_hardening_and_rls_fixes.sql");
+    expect(fs.existsSync(path.join(migrationsDir, "Orbit-Complete-Database-0001-0014.sql"))).toBe(
+      false,
+    );
+    expect(fs.existsSync(setupSqlPath)).toBe(true);
   });
 
   it("keeps orbit_private outside PostgREST exposed schemas in config.toml", () => {
@@ -56,42 +188,59 @@ describe("Supabase migration static security & integrity audit (0001..0014)", ()
     expect(hits).toEqual([]);
   });
 
-  it("defines set search_path = '' on every SECURITY DEFINER function", () => {
-    const fnRegex = /create\s+or\s+replace\s+function\s+([\w.]+)\s*\([^)]*\)[\s\S]*?as\s+\$\$/gi;
-    let match: RegExpExecArray | null;
-    let count = 0;
-    while ((match = fnRegex.exec(combined)) !== null) {
-      if (/security\s+definer/i.test(match[0])) {
-        count++;
-        expect(match[0], `Missing set search_path = '' on ${match[1]}`).toMatch(
-          /set\s+search_path\s*=\s*''/i,
-        );
-      }
+  it("defines set search_path = '' on every executable SECURITY DEFINER function", () => {
+    const definers = extractFunctionHeaders(combinedExec).filter((f) =>
+      /\bsecurity\s+definer\b/i.test(f.header),
+    );
+    expect(definers.length).toBeGreaterThanOrEqual(15);
+    for (const fn of definers) {
+      expect(fn.header, `Missing set search_path = '' on ${fn.name}`).toMatch(
+        /set\s+search_path\s*=\s*''/i,
+      );
     }
-    expect(count).toBeGreaterThanOrEqual(15);
+  });
+
+  it("ignores SQL comments while still rejecting missing search_path, duplicates, and non-numbered files", () => {
+    const commented = stripSqlComments(`
+      -- DROP TABLE public.profiles;
+      /* TRUNCATE public.workspaces; SECURITY DEFINER */
+      create or replace function public.demo() returns void language sql as $fn$ select 1; $fn$;
+    `);
+    expect(commented).not.toMatch(/\bdrop\s+table\b/i);
+    expect(commented).not.toMatch(/\btruncate\b/i);
+    expect(commented).not.toMatch(/\bsecurity\s+definer\b/i);
+    expect(extractFunctionHeaders(commented)).toHaveLength(1);
+
+    expect(findOrderingIssue(["0001_a.sql", "0001_b.sql"])).toContain("Duplicate");
+    expect(findOrderingIssue(["0001_a.sql", "combined.sql"])).toContain("non-numbered");
+    expect(findOrderingIssue(["0001_a.sql", "0003_c.sql"])).toContain("0002");
   });
 
   it("enables RLS on every table created inside orbit_private", () => {
     const tableRegex = /create\s+table\s+if\s+not\s+exists\s+(orbit_private\.[\w]+)/gi;
-    const tables = [...new Set([...combined.matchAll(tableRegex)].map((m) => m[1]!.toLowerCase()))];
+    const tables = [
+      ...new Set([...combinedExec.matchAll(tableRegex)].map((m) => m[1]!.toLowerCase())),
+    ];
     expect(tables.length).toBeGreaterThanOrEqual(10);
     for (const tbl of tables) {
       const pattern = new RegExp(
         `alter\\s+table\\s+${tbl.replace(".", "\\.")}\\s+enable\\s+row\\s+level\\s+security`,
         "i",
       );
-      expect(combined, `Missing ENABLE ROW LEVEL SECURITY for ${tbl}`).toMatch(pattern);
+      expect(combinedExec, `Missing ENABLE ROW LEVEL SECURITY for ${tbl}`).toMatch(pattern);
     }
   });
 
-  it("contains zero destructive table drops, truncates, or RLS disables", () => {
-    expect(combined).not.toMatch(/drop\s+table\b/i);
-    expect(combined).not.toMatch(/\btruncate\s+(?:table\s+)?[\w.]+/i);
-    expect(combined).not.toMatch(/disable\s+row\s+level\s+security/i);
+  it("contains zero destructive executable table drops, truncates, RLS disables, or secrets", () => {
+    expect(combinedExec).not.toMatch(/\bdrop\s+table\b/i);
+    expect(combinedExec).not.toMatch(/\btruncate\s+(?:table\s+)?[\w.]+/i);
+    expect(combinedExec).not.toMatch(/\bdisable\s+row\s+level\s+security\b/i);
+    expect(combinedRaw).not.toMatch(/sb_secret_[A-Za-z0-9]+/);
+    expect(combinedRaw).not.toMatch(/eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9/);
   });
 
   it("enforces hardened 0014 invariants: non-recursive RLS, protected columns, locked owner/operator RPCs, and backfill", () => {
-    const m14 = migrations.find((m) => m.name.startsWith("0014_"))?.content ?? "";
+    const m14 = stripSqlComments(migrations.find((m) => m.name.startsWith("0014_"))?.content ?? "");
     expect(m14).toContain("orbit_private.is_workspace_member");
     expect(m14).toContain("orbit_private.user_can_manage_workspace");
     expect(m14).toContain("orbit_private.guard_profile_protected_columns");

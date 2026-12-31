@@ -95,7 +95,7 @@
     "test:auth": "vitest run --config ./vitest.config.mts packages/auth/tests",
     "test:authorization": "vitest run --config ./vitest.config.mts packages/auth/tests",
     "test:api": "vitest run --config ./vitest.config.mts packages/auth/tests",
-    "test:rls": "node -e \"console.log('BLOCKED: Live PostgreSQL RLS tests require local Docker + Supabase CLI (see docs/phase-08/baseline-audit.md).')\"",
+    "test:rls": "node ./scripts/db/verify-rls.mjs",
     "db:types": "supabase gen types typescript --local > packages/database/src/database.types.ts",
     "db:status": "supabase status",
     "db:reset": "supabase db reset",

@@ -255,8 +255,127 @@ describe("@orbit/auth schemas, redirect safety, PAT evaluation & sync conflicts"
   });
 });
 
+/**
+ * Removes SQL line (`--`) and block (`/* ... *\/`, nested-safe) comments while preserving
+ * single-quoted string literals and dollar-quoted blocks (`$$...$$` / `$tag$...$tag$`).
+ */
+function stripSqlComments(sql: string): string {
+  let out = "";
+  let i = 0;
+  let blockDepth = 0;
+  let inSingleQuote = false;
+  let dollarTag: string | null = null;
+
+  while (i < sql.length) {
+    const ch = sql[i]!;
+    const next = sql[i + 1] ?? "";
+
+    if (blockDepth > 0) {
+      if (ch === "/" && next === "*") {
+        blockDepth++;
+        i += 2;
+      } else if (ch === "*" && next === "/") {
+        blockDepth--;
+        i += 2;
+      } else {
+        if (ch === "\n") out += "\n";
+        i++;
+      }
+      continue;
+    }
+
+    if (dollarTag !== null) {
+      if (sql.startsWith(dollarTag, i)) {
+        out += dollarTag;
+        i += dollarTag.length;
+        dollarTag = null;
+      } else {
+        out += ch;
+        i++;
+      }
+      continue;
+    }
+
+    if (inSingleQuote) {
+      out += ch;
+      if (ch === "'" && next === "'") {
+        out += next;
+        i += 2;
+      } else if (ch === "'") {
+        inSingleQuote = false;
+        i++;
+      } else {
+        i++;
+      }
+      continue;
+    }
+
+    if (ch === "-" && next === "-") {
+      while (i < sql.length && sql[i] !== "\n") i++;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      blockDepth = 1;
+      i += 2;
+      continue;
+    }
+    if (ch === "'") {
+      inSingleQuote = true;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === "$") {
+      const tagMatch = /^\$[A-Za-z_]*\$/.exec(sql.slice(i));
+      if (tagMatch) {
+        dollarTag = tagMatch[0];
+        out += dollarTag;
+        i += dollarTag.length;
+        continue;
+      }
+    }
+
+    out += ch;
+    i++;
+  }
+
+  return out;
+}
+
+function validateOrderedMigrations(files: readonly string[]): {
+  ok: boolean;
+  reason?: string;
+} {
+  const seen = new Set<number>();
+  let expected = 1;
+  for (const file of files) {
+    const m = /^(\d{4})_[a-z0-9_]+\.sql$/.exec(file);
+    if (!m) return { ok: false, reason: `Non-numbered migration file: ${file}` };
+    const num = Number.parseInt(m[1]!, 10);
+    if (seen.has(num)) return { ok: false, reason: `Duplicate migration version: ${m[1]}` };
+    if (num !== expected) return { ok: false, reason: `Out-of-order migration: ${file}` };
+    seen.add(num);
+    expected++;
+  }
+  return { ok: true };
+}
+
+function extractFunctionHeaders(executableSql: string): string[] {
+  const headers: string[] = [];
+  const fnRe = /\bcreate\s+(?:or\s+replace\s+)?function\b/gi;
+  let match: RegExpExecArray | null;
+  while ((match = fnRe.exec(executableSql)) !== null) {
+    const start = match.index;
+    const asMatch = /\bas\s+\$[A-Za-z_]*\$/i.exec(executableSql.slice(start));
+    if (asMatch) {
+      headers.push(executableSql.slice(start, start + asMatch.index));
+    }
+  }
+  return headers;
+}
+
 describe("Supabase migration static policy checks", () => {
-  it("verifies ordered migrations enable RLS, lock SECURITY DEFINER search_path, and omit hardcoded secrets", () => {
+  it("verifies ordered migrations 0001-0014 enable RLS, lock SECURITY DEFINER search_path, and omit hardcoded secrets", () => {
     const migrationsDir = fileURLToPath(new URL("../../../supabase/migrations", import.meta.url));
     const files = fs.readdirSync(migrationsDir).sort();
     expect(files).toEqual([
@@ -272,24 +391,60 @@ describe("Supabase migration static policy checks", () => {
       "0010_remote_builds_and_caching.sql",
       "0011_self_host_and_operations.sql",
       "0012_monetization_billing_and_metering.sql",
+      "0013_github_private_rpc.sql",
+      "0014_security_hardening_and_rls_fixes.sql",
     ]);
+    expect(validateOrderedMigrations(files)).toEqual({ ok: true });
 
-    const allSql = files
+    const rawAllSql = files
       .map((file) => fs.readFileSync(path.join(migrationsDir, file), "utf8"))
       .join("\n");
+    const execSql = stripSqlComments(rawAllSql);
 
-    expect(allSql).toContain("enable row level security");
-    expect(allSql).toContain("revoke all on all tables in schema public from anon");
-    expect(allSql).toContain("public = false");
-    expect(allSql).toContain("security_invoker = true");
-    expect(allSql).not.toMatch(/sb_secret_[A-Za-z0-9]+/);
-    expect(allSql).not.toMatch(/eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9/);
+    expect(execSql.toLowerCase()).toContain("enable row level security");
+    expect(execSql.toLowerCase()).toContain("revoke all on all tables in schema public from anon");
+    expect(execSql.toLowerCase()).toContain("public = false");
+    expect(execSql.toLowerCase()).toContain("security_invoker = true");
+    expect(rawAllSql).not.toMatch(/sb_secret_[A-Za-z0-9]+/);
+    expect(rawAllSql).not.toMatch(/eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9/);
 
-    // Every SECURITY DEFINER block must explicitly set search_path = ''
-    const definerBlocks = allSql.split(/security definer/i).slice(1);
-    expect(definerBlocks.length).toBeGreaterThanOrEqual(5);
-    for (const block of definerBlocks) {
-      expect(block.slice(0, 120).toLowerCase()).toContain("set search_path = ''");
+    // Every executable SECURITY DEFINER function header must explicitly set search_path = ''
+    const definerHeaders = extractFunctionHeaders(execSql).filter((h) =>
+      /\bsecurity\s+definer\b/i.test(h),
+    );
+    expect(definerHeaders.length).toBeGreaterThanOrEqual(15);
+    for (const header of definerHeaders) {
+      expect(header.toLowerCase(), `Missing set search_path = '' in:\n${header}`).toMatch(
+        /set\s+search_path\s*=\s*''/,
+      );
     }
+  });
+
+  it("distinguishes SQL comments from executable SQL and catches duplicate/unnumbered migrations", () => {
+    const sample = `
+      -- security definer should be ignored in line comments
+      /* nested /* security definer */ comment */
+      create or replace function public.ok_fn()
+      returns boolean language sql security definer set search_path = '' as $$ select true; $$;
+      create or replace function public.bad_fn()
+      returns boolean language sql security definer as $$ select false; $$;
+    `;
+    const exec = stripSqlComments(sample);
+    expect(exec).not.toContain("ignored in line comments");
+    expect(exec).not.toContain("nested");
+    const definers = extractFunctionHeaders(exec).filter((h) => /\bsecurity\s+definer\b/i.test(h));
+    expect(definers).toHaveLength(2);
+    expect(definers[0]).toMatch(/set\s+search_path\s*=\s*''/i);
+    expect(definers[1]).not.toMatch(/set\s+search_path\s*=\s*''/i);
+
+    expect(
+      validateOrderedMigrations([
+        "0001_a.sql",
+        "0002_b.sql",
+        "Orbit-Complete-Database-0001-0014.sql",
+      ]).ok,
+    ).toBe(false);
+    expect(validateOrderedMigrations(["0001_a.sql", "0001_dup.sql"]).ok).toBe(false);
+    expect(validateOrderedMigrations(["0001_a.sql", "0003_gap.sql"]).ok).toBe(false);
   });
 });
