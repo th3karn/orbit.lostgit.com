@@ -130,7 +130,9 @@ export function LoginForm({ cloudState, publicConfig, nextPath }: CloudStatusPro
           </Badge>
           <Lock className="h-4 w-4 text-[var(--orbit-fg-muted)]" />
         </div>
-        <CardTitle className="mt-2 text-xl">Sign in to Orbit Cloud</CardTitle>
+        <h1 className="mt-2 text-xl font-semibold leading-tight tracking-tight">
+          Sign in to Orbit Cloud
+        </h1>
         <CardDescription>
           Optional account access for cloud settings sync, organizations, and device management. No
           account is required to run Orbit locally.

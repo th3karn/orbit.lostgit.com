@@ -188,6 +188,15 @@ test.describe("Orbit Web E2E & Responsive Verification", () => {
     await expect(page.getByText(/Read-Only Phase 04 Shared Dependency Report/i)).toBeVisible();
     await expect(page.getByText(/SHARED_FILE_IDENTITY_CONFIRMED/i)).toBeVisible();
 
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("Phase 02–04 documentation pages render cleanly", async ({ page }) => {
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
     await page.goto("/doc/storage-analysis");
     await expect(page.getByRole("heading", { level: 1 })).toContainText(
       "Advanced Storage Analysis",
@@ -218,6 +227,15 @@ test.describe("Orbit Web E2E & Responsive Verification", () => {
     await expect(page.getByRole("heading", { level: 1 })).toContainText("orbit install");
     await page.goto("/doc/api");
     await expect(page.getByRole("heading", { level: 1 })).toContainText("HTTP API Reference");
+
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("marketing, product, auth, and dashboard routes render cleanly", async ({ page }) => {
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
 
     // Phase 07 public marketing, product, blog, roadmap, security, and legal routes
     for (const [route, text] of [

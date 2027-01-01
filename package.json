@@ -159,6 +159,14 @@
     "cf:deploy": "pnpm run cf:deps && pnpm --dir apps/web exec vinext-cloudflare deploy",
     "cf:preview-deploy": "pnpm run cf:deps && pnpm --dir apps/web exec vinext-cloudflare previews deploy",
     "cf:local": "pnpm --dir apps/web run start:vinext",
+    "qa:web": "playwright test tests/e2e/web.spec.ts tests/e2e/qa-audit.spec.ts",
+    "qa:smoke": "playwright test tests/e2e/web.spec.ts --grep \"API health|homepage\"",
+    "qa:auth": "vitest run --config ./vitest.config.mts apps/web/tests/auth-errors.test.ts packages/auth/tests",
+    "qa:dashboard": "playwright test tests/e2e/qa-audit.spec.ts --grep \"dashboard routes\"",
+    "qa:responsive": "playwright test tests/e2e/qa-audit.spec.ts --grep \"11 responsive\"",
+    "qa:accessibility": "playwright test tests/e2e/qa-audit.spec.ts --grep \"accessibility baseline\"",
+    "qa:integration": "pnpm check:github && pnpm test:integration",
+    "qa:production": "node -e \"fetch('https://orbit.lostgit.com/api/v1/health/ready').then(async r => { const j = await r.json(); console.log(r.status, j.status, j.checks); if (!r.ok || j.status !== 'ready') process.exit(1); })\"",
     "changeset": "changeset"
   },
   "devDependencies": {

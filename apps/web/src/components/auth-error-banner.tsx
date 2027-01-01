@@ -1,13 +1,35 @@
 "use client";
 
 import * as React from "react";
-import { getSafeAuthErrorMessage, parseHashErrorReason } from "@/lib/auth/oauth-errors";
+import {
+  getSafeAuthErrorMessage,
+  isAuthErrorReason,
+  parseHashErrorReason,
+} from "@/lib/auth/oauth-errors";
 
 interface AuthErrorBannerProps {
   readonly serverReason: string | null;
 }
 
-const subscribeNoop = () => () => undefined;
+const listeners = new Set<() => void>();
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function readClientReason(fallback: string | null): string | null {
+  const hashReason = parseHashErrorReason(window.location.hash);
+  if (hashReason) {
+    return hashReason;
+  }
+  const queryReason = new URLSearchParams(window.location.search).get("reason");
+  if (isAuthErrorReason(queryReason)) {
+    return queryReason;
+  }
+  return fallback;
+}
 
 /**
  * Safely resolves URL fragment OAuth errors (which servers cannot read),
@@ -15,12 +37,11 @@ const subscribeNoop = () => () => undefined;
  * sensitive callback parameters from the browser address bar.
  */
 export function AuthErrorBanner({ serverReason }: AuthErrorBannerProps) {
-  const hashReason = React.useSyncExternalStore(
-    subscribeNoop,
-    () => parseHashErrorReason(window.location.hash),
-    () => null,
+  const resolvedReason = React.useSyncExternalStore(
+    subscribe,
+    () => readClientReason(serverReason),
+    () => serverReason,
   );
-  const resolvedMessage = getSafeAuthErrorMessage(hashReason ?? serverReason);
 
   React.useEffect(() => {
     const hash = window.location.hash;
@@ -28,6 +49,7 @@ export function AuthErrorBanner({ serverReason }: AuthErrorBannerProps) {
     if (parsedHashReason) {
       const cleanUrl = `${window.location.pathname}?reason=${encodeURIComponent(parsedHashReason)}`;
       window.history.replaceState(null, "", cleanUrl);
+      for (const listener of listeners) listener();
       return;
     }
 
@@ -44,8 +66,9 @@ export function AuthErrorBanner({ serverReason }: AuthErrorBannerProps) {
     if (dirty) {
       const nextSearch = url.searchParams.toString();
       window.history.replaceState(null, "", `${url.pathname}${nextSearch ? `?${nextSearch}` : ""}`);
+      for (const listener of listeners) listener();
     }
   }, [serverReason]);
 
-  return <>{resolvedMessage}</>;
+  return <>{getSafeAuthErrorMessage(resolvedReason)}</>;
 }

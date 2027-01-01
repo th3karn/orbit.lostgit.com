@@ -1,0 +1,11 @@
+# QA — Route Test Matrix
+
+Production smoke test executed read-only against `https://orbit.lostgit.com` (`44/44` **PASS**, `0` **FAIL**):
+
+| Group                  | Routes Tested                                                                                                                                                                                                                                  | Expected      | Actual        | Result   |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | ------------- | -------- |
+| Public Marketing       | `/`, `/features`, `/desktop`, `/cli`, `/cloud`, `/performance`, `/architecture`, `/security`, `/download`, `/pricing`, `/roadmap`, `/open-source`, `/community`, `/contact`, `/privacy`, `/terms`, `/license`, `/blog`, `/changelog`, `/about` | `200`         | `200`         | **PASS** |
+| Documentation          | `/doc`, `/doc/cli`, `/doc/github`, `/doc/storage-analysis`                                                                                                                                                                                     | `200`         | `200`         | **PASS** |
+| Auth                   | `/login`, `/signup`, `/forgot-password`                                                                                                                                                                                                        | `200`         | `200`         | **PASS** |
+| Dashboard (signed-out) | `/app`, `/app/storage`, `/app/dependencies`, `/app/projects`, `/app/organizations`, `/app/teams`, `/app/notifications`, `/app/activity`, `/app/profile`, `/app/settings`, `/app/settings/tokens`, `/app/settings/devices`, `/app/github`       | `200`         | `200`         | **PASS** |
+| SEO & Error            | `/robots.txt`, `/sitemap.xml`, `/blog/rss.xml`, `/nonexistent-qa-404-check`                                                                                                                                                                    | `200` / `404` | `200` / `404` | **PASS** |
