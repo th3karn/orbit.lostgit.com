@@ -1,0 +1,63 @@
+name: Supabase Security & RLS Verification
+
+on:
+  pull_request:
+    paths:
+      - "supabase/**"
+      - ".github/workflows/supabase-security.yml"
+      - "packages/auth/**"
+      - "packages/github/**"
+  push:
+    branches: [main]
+    paths:
+      - "supabase/**"
+      - ".github/workflows/supabase-security.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: supabase-security-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  disposable-rls-suite:
+    name: Disposable Local Supabase RLS & RPC Suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.20.5
+
+      - name: Start disposable local Supabase instance
+        run: supabase start --exclude studio,imgproxy,edge-runtime,logflare,vector
+
+      - name: Reset disposable database from repository migrations
+        run: supabase db reset --no-seed
+
+      - name: Execute SQL security verification suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          DB_URL="$(supabase status -o json | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.DB_URL);")"
+          for file in \
+            supabase/verification/0013_github_private_rpc.sql \
+            supabase/verification/0014_security_hardening.sql \
+            supabase/verification/0015_service_role_permissions.sql \
+            supabase/verification/rls-tenant-isolation.sql \
+            supabase/verification/storage-tenant-isolation.sql \
+            supabase/verification/github-tenant-isolation.sql
+          do
+            echo "Running verification: ${file}"
+            psql "${DB_URL}" -v ON_ERROR_STOP=1 -f "${file}"
+          done
+
+      - name: Stop disposable Supabase instance
+        if: always()
+        run: supabase stop --no-backup
