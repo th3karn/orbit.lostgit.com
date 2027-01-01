@@ -3,7 +3,11 @@ import { NextResponse } from "next/server";
 import { createRequestId, recordAuditEvent } from "@/server/api-context";
 import { getGitHubServerConfig } from "@/server/github/config";
 import { getValidGitHubUserAccessToken } from "@/server/github/credentials";
-import { syncInstallationRepositoriesForUser } from "@/server/github/sync-service";
+import {
+  enqueueInstallationSyncJob,
+  syncInstallationRepositoriesForUser,
+  type GitHubSyncResult,
+} from "@/server/github/sync-service";
 import { createOrbitAdminClient } from "@/lib/supabase/admin";
 import { createOrbitServerClient } from "@/lib/supabase/server";
 
@@ -258,14 +262,62 @@ export async function GET(request: Request) {
   }
 
   // Trigger bounded initial repository discovery & user-level access mapping.
-  await syncInstallationRepositoriesForUser({
-    admin,
-    userId: userData.user.id,
-    installationRowId,
-    githubInstallationId: inst.id,
-    userAccessToken: tokenResult.accessToken,
-    apiVersion: config.apiVersion,
-  }).catch(() => undefined);
+  // Installation remains verified even if repository discovery fails or is partial —
+  // never discard sync errors or force reinstallation to retry synchronization.
+  let syncResult: GitHubSyncResult;
+  try {
+    syncResult = await syncInstallationRepositoriesForUser({
+      admin,
+      userId: userData.user.id,
+      installationRowId,
+      githubInstallationId: inst.id,
+      userAccessToken: tokenResult.accessToken,
+      organizationId: validation.record.organizationId,
+      apiVersion: config.apiVersion,
+      requestId,
+    });
+  } catch (err) {
+    console.warn(
+      "[orbit][github-setup] repository sync threw exception",
+      JSON.stringify({
+        requestId,
+        installationId: installationRowId,
+        errorName: err instanceof Error ? err.name : "UnknownError",
+      }),
+    );
+    syncResult = {
+      ok: false,
+      status: "SYNC_FAILED",
+      discoveredCount: 0,
+      persistedCount: 0,
+      authorizedCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      revokedCount: 0,
+      incomplete: true,
+      hasMore: false,
+      nextPage: 1,
+      retryable: true,
+      syncRunId: null,
+      failureCategories: ["PROVIDER_ERROR"],
+      error: "Repository synchronization failed unexpectedly. Retry synchronization to recover.",
+      retryAfterSeconds: null,
+      rateLimitResetAt: null,
+    };
+  }
+
+  let retryQueued = false;
+  if (!syncResult.ok && (syncResult.hasMore || syncResult.retryable)) {
+    const enqueueRes = await enqueueInstallationSyncJob({
+      admin,
+      installationRowId,
+      githubInstallationId: inst.id,
+      startPage: syncResult.nextPage ?? 1,
+      action: syncResult.hasMore ? "continuation" : "initial_sync",
+      requestId,
+    });
+    retryQueued = enqueueRes.ok && (enqueueRes.queued || enqueueRes.duplicate);
+  }
 
   await recordAuditEvent({
     actorUserId: userData.user.id,
@@ -274,8 +326,37 @@ export async function GET(request: Request) {
     targetType: "github_installation",
     targetId: installationRowId,
     requestId,
-    metadata: { githubInstallationId: inst.id, accountType: inst.accountType ?? "unknown" },
+    metadata: {
+      githubInstallationId: inst.id,
+      accountType: inst.accountType ?? "unknown",
+      syncStatus: syncResult.status,
+      discoveredCount: syncResult.discoveredCount,
+      persistedCount: syncResult.persistedCount,
+      authorizedCount: syncResult.authorizedCount,
+      failedCount: syncResult.failedCount,
+      skippedCount: syncResult.skippedCount,
+      incomplete: syncResult.incomplete,
+      hasMore: syncResult.hasMore,
+      retryQueued,
+      failureCategories: syncResult.failureCategories.join(",") || null,
+    },
   });
 
-  return clearCookieRedirect("/app/github/installations?status=verified");
+  const redirectParams = new URLSearchParams({
+    status: "verified",
+    sync_status: syncResult.status,
+    installation_id: installationRowId,
+    discovered: String(syncResult.discoveredCount),
+    persisted: String(syncResult.persistedCount),
+    failed: String(syncResult.failedCount),
+    request_id: requestId,
+  });
+  if (syncResult.incomplete || syncResult.hasMore) {
+    redirectParams.set("incomplete", "1");
+  }
+  if (retryQueued) {
+    redirectParams.set("retry_queued", "1");
+  }
+
+  return clearCookieRedirect(`/app/github/installations?${redirectParams.toString()}`);
 }

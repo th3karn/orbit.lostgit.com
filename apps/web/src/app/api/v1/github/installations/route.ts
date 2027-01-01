@@ -39,15 +39,55 @@ export async function GET(request: Request) {
   }
 
   const rows = Array.isArray(data) ? data : [];
+  const installationIds = rows
+    .map((row) => String((row as Record<string, unknown>)["id"] ?? ""))
+    .filter((id) => id.length > 0);
+
+  const latestSyncByInstall = new Map<
+    string,
+    {
+      readonly status: string;
+      readonly warnings: readonly string[];
+      readonly started_at: string | null;
+      readonly finished_at: string | null;
+    }
+  >();
+
+  if (installationIds.length > 0) {
+    const { data: syncRuns } = await supabase
+      .from("github_sync_runs" as never)
+      .select("installation_id,status,warnings,started_at,finished_at")
+      .in("installation_id", installationIds)
+      .eq("job_type", "REPOSITORY_DISCOVERY")
+      .order("started_at", { ascending: false })
+      .limit(Math.min(installationIds.length * 5, 100));
+
+    if (Array.isArray(syncRuns)) {
+      for (const sr of syncRuns) {
+        const s = sr as Record<string, unknown>;
+        const instId = String(s["installation_id"] ?? "");
+        if (!instId || latestSyncByInstall.has(instId)) continue;
+        latestSyncByInstall.set(instId, {
+          status: String(s["status"] ?? "UNKNOWN"),
+          warnings: Array.isArray(s["warnings"]) ? s["warnings"].map((w) => String(w)) : [],
+          started_at: typeof s["started_at"] === "string" ? s["started_at"] : null,
+          finished_at: typeof s["finished_at"] === "string" ? s["finished_at"] : null,
+        });
+      }
+    }
+  }
+
   return githubJsonOk(
     {
       installations: rows.map((row) => {
         const r = row as Record<string, unknown>;
+        const id = String(r["id"] ?? "");
         return {
           ...r,
           // Serialize BIGINT identifiers as decimal strings to avoid JS Number precision loss.
           github_installation_id: String(r["github_installation_id"] ?? ""),
           account_github_id: String(r["account_github_id"] ?? ""),
+          latest_sync: latestSyncByInstall.get(id) ?? null,
         };
       }),
       count: rows.length,

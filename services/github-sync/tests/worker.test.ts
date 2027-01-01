@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  createInstallationDiscoveryHandler,
   isLeaseExpired,
   planRetryDecision,
   processClaimedSyncJob,
@@ -102,5 +103,91 @@ describe("@orbit/github-sync worker retry, lease, rate-limit & handler safety", 
       processed: 1,
       failed: 1,
     });
+  });
+
+  it("TEST 24 & partial safety: never marks partial/failed discovery COMPLETED and schedules continuation jobs", async () => {
+    const enqueueContinuation = vi.fn(async () => ({ ok: true }));
+    const handler = createInstallationDiscoveryHandler({
+      runSync: async () => ({
+        ok: false,
+        status: "SYNC_PARTIAL",
+        failedCount: 0,
+        hasMore: true,
+        nextPage: 6,
+        retryable: true,
+        error: "More pages remain.",
+        retryAfterSeconds: null,
+        rateLimitResetAt: null,
+      }),
+      enqueueContinuation,
+    });
+
+    const continued = await processClaimedSyncJob(
+      { ...baseJob, jobType: "REPOSITORY_DISCOVERY" },
+      { onRepositoryDiscovery: handler },
+    );
+    expect(enqueueContinuation).toHaveBeenCalledWith(expect.any(Object), 6);
+    expect(continued.finalState).toBe("COMPLETED");
+
+    // If continuation enqueue fails, batch MUST retry — never mark COMPLETED.
+    const failedEnqHandler = createInstallationDiscoveryHandler({
+      runSync: async () => ({
+        ok: false,
+        status: "SYNC_PARTIAL",
+        failedCount: 0,
+        hasMore: true,
+        nextPage: 6,
+        retryable: true,
+        error: "More pages remain.",
+        retryAfterSeconds: null,
+        rateLimitResetAt: null,
+      }),
+      enqueueContinuation: async () => ({ ok: false }),
+    });
+    const retryOutcome = await processClaimedSyncJob(
+      { ...baseJob, jobType: "REPOSITORY_DISCOVERY" },
+      { onRepositoryDiscovery: failedEnqHandler },
+    );
+    expect(retryOutcome.finalState).toBe("RETRY_SCHEDULED");
+
+    // Non-retryable auth failure goes straight to DEAD_LETTER without blind retry loop.
+    const authFailHandler = createInstallationDiscoveryHandler({
+      runSync: async () => ({
+        ok: false,
+        status: "REAUTHORIZATION_REQUIRED",
+        failedCount: 0,
+        hasMore: false,
+        nextPage: null,
+        retryable: false,
+        error: "Authorization revoked.",
+        retryAfterSeconds: null,
+        rateLimitResetAt: null,
+      }),
+    });
+    const deadOutcome = await processClaimedSyncJob(
+      { ...baseJob, jobType: "REPOSITORY_DISCOVERY" },
+      { onRepositoryDiscovery: authFailHandler },
+    );
+    expect(deadOutcome.finalState).toBe("DEAD_LETTER");
+
+    // Partial row failure MUST retry, never COMPLETED.
+    const rowFailHandler = createInstallationDiscoveryHandler({
+      runSync: async () => ({
+        ok: false,
+        status: "SYNC_PARTIAL",
+        failedCount: 2,
+        hasMore: false,
+        nextPage: null,
+        retryable: true,
+        error: "2 repositories failed to persist.",
+        retryAfterSeconds: null,
+        rateLimitResetAt: null,
+      }),
+    });
+    const rowFailOutcome = await processClaimedSyncJob(
+      { ...baseJob, jobType: "REPOSITORY_DISCOVERY" },
+      { onRepositoryDiscovery: rowFailHandler },
+    );
+    expect(rowFailOutcome.finalState).toBe("RETRY_SCHEDULED");
   });
 });

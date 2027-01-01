@@ -7,6 +7,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export default defineConfig({
   resolve: {
     alias: {
+      "@": path.resolve(__dirname, "apps/web/src"),
       "@orbit/types": path.resolve(__dirname, "packages/types/src/index.ts"),
       "@orbit/config/node": path.resolve(__dirname, "packages/config/src/node.ts"),
       "@orbit/config": path.resolve(__dirname, "packages/config/src/index.ts"),
@@ -31,7 +32,10 @@ export default defineConfig({
       "@orbit/database": path.resolve(__dirname, "packages/database/src/index.ts"),
       "@orbit/github/server": path.resolve(__dirname, "packages/github/src/server.ts"),
       "@orbit/github": path.resolve(__dirname, "packages/github/src/index.ts"),
-      "@orbit/repository-analysis": path.resolve(__dirname, "packages/repository-analysis/src/index.ts"),
+      "@orbit/repository-analysis": path.resolve(
+        __dirname,
+        "packages/repository-analysis/src/index.ts",
+      ),
       "@orbit/cloud-contracts": path.resolve(__dirname, "packages/cloud-contracts/src/index.ts"),
       "@orbit/runtime-provider": path.resolve(__dirname, "packages/runtime-provider/src/index.ts"),
       "@orbit/studio-contracts": path.resolve(__dirname, "packages/studio-contracts/src/index.ts"),

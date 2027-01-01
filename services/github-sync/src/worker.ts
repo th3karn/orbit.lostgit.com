@@ -61,16 +61,91 @@ export function planRetryDecision(
   };
 }
 
+export interface SyncJobExecutionResult {
+  readonly status: "COMPLETED" | "PARTIAL" | "FAILED";
+  readonly retryable?: boolean;
+  readonly retryAfterSeconds?: number | null;
+  readonly rateLimitResetAt?: string | null;
+  readonly error?: string | null;
+}
+
+export type SyncJobHandler = (job: SyncJobDescriptor) => Promise<void | SyncJobExecutionResult>;
+
 export interface SyncJobHandlers {
-  readonly onInstallationRefresh?: (job: SyncJobDescriptor) => Promise<void>;
-  readonly onRepositoryDiscovery?: (job: SyncJobDescriptor) => Promise<void>;
-  readonly onRepositoryMetadataSync?: (job: SyncJobDescriptor) => Promise<void>;
-  readonly onBranchRefresh?: (job: SyncJobDescriptor) => Promise<void>;
-  readonly onDependencyAnalysis?: (job: SyncJobDescriptor) => Promise<void>;
-  readonly onRepositoryReconciliation?: (job: SyncJobDescriptor) => Promise<void>;
-  readonly onPermissionRevalidation?: (job: SyncJobDescriptor) => Promise<void>;
-  readonly onAccessRevocation?: (job: SyncJobDescriptor) => Promise<void>;
-  readonly onImportAnalysis?: (job: SyncJobDescriptor) => Promise<void>;
+  readonly onInstallationRefresh?: SyncJobHandler;
+  readonly onRepositoryDiscovery?: SyncJobHandler;
+  readonly onRepositoryMetadataSync?: SyncJobHandler;
+  readonly onBranchRefresh?: SyncJobHandler;
+  readonly onDependencyAnalysis?: SyncJobHandler;
+  readonly onRepositoryReconciliation?: SyncJobHandler;
+  readonly onPermissionRevalidation?: SyncJobHandler;
+  readonly onAccessRevocation?: SyncJobHandler;
+  readonly onImportAnalysis?: SyncJobHandler;
+}
+
+export interface SharedInstallationSyncOutcome {
+  readonly ok: boolean;
+  readonly status: string;
+  readonly failedCount?: number;
+  readonly hasMore: boolean;
+  readonly nextPage: number | null;
+  readonly retryable: boolean;
+  readonly error: string | null;
+  readonly retryAfterSeconds: number | null;
+  readonly rateLimitResetAt: string | null;
+}
+
+/**
+ * Wraps the shared installation repository sync function so the background worker uses the exact
+ * same discovery/persistence logic as initial setup and manual retries. Never marks partial or
+ * failed discovery as COMPLETED when any failure remains unhandled, and schedules continuation
+ * jobs when more pages remain.
+ */
+export function createInstallationDiscoveryHandler(params: {
+  readonly runSync: (job: SyncJobDescriptor) => Promise<SharedInstallationSyncOutcome>;
+  readonly enqueueContinuation?: (
+    job: SyncJobDescriptor,
+    nextPage: number,
+  ) => Promise<{ readonly ok: boolean }>;
+}): SyncJobHandler {
+  return async (job) => {
+    const result = await params.runSync(job);
+    const hasRowFailures = (result.failedCount ?? 0) > 0;
+
+    if (result.hasMore && result.nextPage !== null && params.enqueueContinuation) {
+      const enq = await params.enqueueContinuation(job, result.nextPage);
+      if (!enq.ok) {
+        return {
+          status: "PARTIAL",
+          retryable: true,
+          retryAfterSeconds: result.retryAfterSeconds,
+          rateLimitResetAt: result.rateLimitResetAt,
+          error: "Continuation page scheduling failed after partial repository discovery.",
+        };
+      }
+      // This bounded page batch persisted cleanly with zero row failures and handed off the
+      // remaining pages to a durably queued continuation job; do not poison dead-letter queues.
+      if (
+        !hasRowFailures &&
+        result.status === "SYNC_PARTIAL" &&
+        result.retryAfterSeconds === null
+      ) {
+        return { status: "COMPLETED" };
+      }
+    }
+
+    if (result.ok && result.status === "SYNC_COMPLETED") {
+      return { status: "COMPLETED" };
+    }
+
+    return {
+      status: result.status === "SYNC_PARTIAL" ? "PARTIAL" : "FAILED",
+      retryable: result.retryable,
+      retryAfterSeconds: result.retryAfterSeconds,
+      rateLimitResetAt: result.rateLimitResetAt,
+      error: result.error ?? `Repository discovery ended with status ${result.status}.`,
+    };
+  };
 }
 
 export interface ProcessedJobOutcome {
@@ -127,9 +202,7 @@ export async function processClaimedSyncJob(
   handlers: SyncJobHandlers,
   nowMs = Date.now(),
 ): Promise<ProcessedJobOutcome> {
-  const handlerMap: Readonly<
-    Record<GitHubJobType, ((j: SyncJobDescriptor) => Promise<void>) | undefined>
-  > = {
+  const handlerMap: Readonly<Record<GitHubJobType, SyncJobHandler | undefined>> = {
     INSTALLATION_REFRESH: handlers.onInstallationRefresh,
     REPOSITORY_DISCOVERY: handlers.onRepositoryDiscovery,
     REPOSITORY_METADATA_SYNC: handlers.onRepositoryMetadataSync,
@@ -154,13 +227,50 @@ export async function processClaimedSyncJob(
   }
 
   try {
-    await handler(job);
+    const result = await handler(job);
+    if (!result || result.status === "COMPLETED") {
+      return {
+        jobId: job.id,
+        jobType: job.jobType,
+        finalState: "COMPLETED",
+        runAfterIso: null,
+        error: null,
+      };
+    }
+
+    // Never report a partial or failed sync job as COMPLETED.
+    const rateLimit: GitHubRateLimitSnapshot | undefined =
+      result.retryAfterSeconds !== undefined || result.rateLimitResetAt !== undefined
+        ? {
+            limit: null,
+            remaining: result.rateLimitResetAt ? 0 : null,
+            resetAt: result.rateLimitResetAt ?? null,
+            retryAfterSeconds: result.retryAfterSeconds ?? null,
+            resource: "core",
+          }
+        : undefined;
+
+    if (result.retryable === false) {
+      return {
+        jobId: job.id,
+        jobType: job.jobType,
+        finalState: "DEAD_LETTER",
+        runAfterIso: null,
+        error: sanitizeGitHubErrorText(
+          result.error ?? `Sync job ended with non-retryable status ${result.status}.`,
+        ),
+      };
+    }
+
+    const decision = planRetryDecision(job, nowMs, rateLimit);
     return {
       jobId: job.id,
       jobType: job.jobType,
-      finalState: "COMPLETED",
-      runAfterIso: null,
-      error: null,
+      finalState: decision.nextState,
+      runAfterIso: decision.runAfterIso,
+      error: sanitizeGitHubErrorText(
+        result.error ?? `Sync job ended with status ${result.status}.`,
+      ),
     };
   } catch (err) {
     const rateLimit =
