@@ -125,7 +125,8 @@ export function ProfileEditor({ email, profile, publicConfig }: ProfileEditorPro
       if (supabase) {
         await supabase.auth.signOut();
       }
-      window.location.assign("/login");
+      router.replace("/login");
+      router.refresh();
     } finally {
       setSigningOut(false);
     }

@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   Activity,
   Boxes,
@@ -90,6 +90,7 @@ export function DashboardShell({
   sessionUser = null,
 }: DashboardShellProps) {
   const pathname = usePathname();
+  const router = useRouter();
   const [filter, setFilter] = React.useState("");
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const [signingOut, setSigningOut] = React.useState(false);
@@ -106,7 +107,8 @@ export function DashboardShell({
       if (supabase) {
         await supabase.auth.signOut();
       }
-      window.location.assign("/login");
+      router.replace("/login");
+      router.refresh();
     } finally {
       setSigningOut(false);
     }

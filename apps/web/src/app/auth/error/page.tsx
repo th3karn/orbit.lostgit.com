@@ -10,17 +10,10 @@ import {
   CardHeader,
   CardTitle,
 } from "@orbit/ui";
+import { AuthErrorBanner } from "@/components/auth-error-banner";
 
 export const metadata = {
   title: "Authentication Error",
-};
-
-const REASON_MESSAGES: Readonly<Record<string, string>> = {
-  missing_code: "No authorization code was supplied in the callback URL.",
-  cloud_not_configured: "Supabase cloud authentication is not configured in this environment.",
-  exchange_failed: "The sign-in session could not be exchanged. The link may have expired.",
-  invalid_confirmation: "The confirmation link is missing required verification parameters.",
-  verification_failed: "The verification link is invalid or has already been used.",
 };
 
 export default async function AuthErrorPage({
@@ -29,9 +22,6 @@ export default async function AuthErrorPage({
   searchParams: Promise<{ reason?: string }>;
 }) {
   const params = await searchParams;
-  const message =
-    (params.reason ? REASON_MESSAGES[params.reason] : undefined) ??
-    "Authentication could not be completed. Please try again.";
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-[var(--orbit-bg)] px-4 py-12">
@@ -42,7 +32,9 @@ export default async function AuthErrorPage({
             <AlertTriangle className="h-4 w-4 text-[var(--orbit-error)]" />
           </div>
           <CardTitle className="mt-2 text-xl">Authentication Failed</CardTitle>
-          <CardDescription>{message}</CardDescription>
+          <CardDescription>
+            <AuthErrorBanner serverReason={params.reason ?? null} />
+          </CardDescription>
         </CardHeader>
         <CardContent className="text-xs text-[var(--orbit-fg-muted)]">
           Local Orbit CLI and Desktop scanning do not depend on cloud authentication and continue to
