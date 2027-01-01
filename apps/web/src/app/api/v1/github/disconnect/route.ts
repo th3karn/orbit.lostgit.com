@@ -5,9 +5,11 @@ import {
   githubJsonOk,
   requireGitHubConfiguredAndAuth,
 } from "@/server/github/config";
+import { revokeGitHubUserCredentials } from "@/server/github/credentials";
 
 /**
- * Disconnects the authenticated user's Orbit GitHub connection records and revokes active bindings.
+ * Disconnects the authenticated user's Orbit GitHub connection records, revokes encrypted
+ * credentials, revokes active bindings, and revokes per-user private repository access.
  * Returns 503 if durable persistence is unavailable or fails — never returns fake disconnected:true.
  */
 export async function POST(request: Request) {
@@ -53,6 +55,19 @@ export async function POST(request: Request) {
     );
   }
 
+  // Revoke encrypted credentials (best-effort if 0016 migration not yet applied).
+  const credRevoke = await revokeGitHubUserCredentials({
+    admin,
+    userId: ctx.user.id,
+  });
+
+  // Revoke per-user repository visibility grants (best-effort if 0017 migration not yet applied).
+  await admin
+    .from("github_user_repository_access" as never)
+    .update({ status: "REVOKED", updated_at: nowIso } as never)
+    .eq("user_id", ctx.user.id)
+    .eq("status", "ACTIVE");
+
   const { invalidateInstallationTokenCacheForPrefix } = await import("@orbit/github/server");
   const cacheEntriesRemoved = invalidateInstallationTokenCacheForPrefix(`${ctx.user.id}:`);
 
@@ -63,6 +78,7 @@ export async function POST(request: Request) {
     requestId: ctx.requestId,
     metadata: {
       cacheEntriesRemoved,
+      revokedCredentials: credRevoke.revokedCount,
       note: "Does not automatically uninstall the GitHub App on GitHub.com.",
     },
   });
@@ -72,7 +88,8 @@ export async function POST(request: Request) {
       disconnected: true,
       uninstalledOnGitHub: false,
       cacheEntriesRemoved,
-      note: "Orbit connection marked DISCONNECTED and installation bindings revoked. Uninstall the App separately on GitHub to revoke GitHub-side installation access.",
+      credentialsRevoked: credRevoke.ok ? credRevoke.revokedCount : null,
+      note: "Orbit connection marked DISCONNECTED, installation bindings revoked, and stored credentials invalidated. Uninstall the App separately on GitHub to revoke GitHub-side installation access.",
     },
     ctx.requestId,
   );

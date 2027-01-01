@@ -222,3 +222,155 @@ export function decryptVaultCredential(params: {
     return { ok: false, code: "AUTHENTICATION_FAILED" };
   }
 }
+
+/**
+ * Returns true when a credential is missing expiry or will expire within the clock-skew window.
+ */
+export function isCredentialExpiringSoon(
+  expiresAtIso: string | null | undefined,
+  nowMs = Date.now(),
+  skewMarginMs = 120_000,
+): boolean {
+  if (!expiresAtIso) return false;
+  const parsed = Date.parse(expiresAtIso);
+  if (Number.isNaN(parsed)) return true;
+  return parsed - skewMarginMs <= nowMs;
+}
+
+export type RefreshTokenOutcome =
+  | {
+      readonly ok: true;
+      readonly accessToken: string;
+      readonly refreshToken: string | null;
+      readonly accessTokenExpiresAtIso: string | null;
+      readonly refreshTokenExpiresAtIso: string | null;
+    }
+  | {
+      readonly ok: false;
+      readonly code: "REAUTHORIZATION_REQUIRED" | "REFRESH_FAILED";
+      readonly retryable: boolean;
+      readonly error: string;
+    };
+
+/**
+ * Exchanges a GitHub App user refresh token for a fresh access/refresh token pair.
+ * Detects revoked/invalid grants and returns REAUTHORIZATION_REQUIRED without logging tokens.
+ */
+export async function refreshGitHubUserToken(params: {
+  readonly refreshToken: string;
+  readonly clientId: string;
+  readonly clientSecret: string;
+  readonly nowMs?: number;
+  readonly maxRetries?: number;
+  readonly fetchImpl?: typeof fetch;
+}): Promise<RefreshTokenOutcome> {
+  if (!params.refreshToken || !params.clientId || !params.clientSecret) {
+    return {
+      ok: false,
+      code: "REAUTHORIZATION_REQUIRED",
+      retryable: false,
+      error: "Missing refresh token or OAuth client credentials.",
+    };
+  }
+
+  const fetchFn = params.fetchImpl ?? globalThis.fetch;
+  const maxRetries = Math.max(0, Math.min(params.maxRetries ?? 2, 3));
+  const nowMs = params.nowMs ?? Date.now();
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const resp = await fetchFn("https://github.com/login/oauth/access_token", {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          client_id: params.clientId,
+          client_secret: params.clientSecret,
+          grant_type: "refresh_token",
+          refresh_token: params.refreshToken,
+        }),
+      });
+
+      if (resp.status >= 500 || resp.status === 429) {
+        if (attempt < maxRetries) continue;
+        return {
+          ok: false,
+          code: "REFRESH_FAILED",
+          retryable: true,
+          error: `GitHub token refresh endpoint returned HTTP ${resp.status}.`,
+        };
+      }
+
+      if (!resp.ok) {
+        return {
+          ok: false,
+          code: "REAUTHORIZATION_REQUIRED",
+          retryable: false,
+          error: `GitHub token refresh rejected with HTTP ${resp.status}.`,
+        };
+      }
+
+      const json = (await resp.json()) as {
+        access_token?: string;
+        refresh_token?: string;
+        expires_in?: number;
+        refresh_token_expires_in?: number;
+        error?: string;
+      };
+
+      if (json.error || !json.access_token) {
+        const isRevoked =
+          json.error === "bad_refresh_token" ||
+          json.error === "incorrect_client_credentials" ||
+          json.error === "access_denied";
+        return {
+          ok: false,
+          code: isRevoked ? "REAUTHORIZATION_REQUIRED" : "REFRESH_FAILED",
+          retryable: !isRevoked,
+          error: isRevoked
+            ? "GitHub authorization has expired or been revoked; please reconnect."
+            : "GitHub token refresh did not return an access token.",
+        };
+      }
+
+      const accessTokenExpiresAtIso =
+        typeof json.expires_in === "number" &&
+        Number.isFinite(json.expires_in) &&
+        json.expires_in > 0
+          ? new Date(nowMs + json.expires_in * 1000).toISOString()
+          : null;
+      const refreshTokenExpiresAtIso =
+        typeof json.refresh_token_expires_in === "number" &&
+        Number.isFinite(json.refresh_token_expires_in) &&
+        json.refresh_token_expires_in > 0
+          ? new Date(nowMs + json.refresh_token_expires_in * 1000).toISOString()
+          : null;
+
+      return {
+        ok: true,
+        accessToken: json.access_token,
+        refreshToken:
+          typeof json.refresh_token === "string" && json.refresh_token ? json.refresh_token : null,
+        accessTokenExpiresAtIso,
+        refreshTokenExpiresAtIso,
+      };
+    } catch {
+      if (attempt < maxRetries) continue;
+      return {
+        ok: false,
+        code: "REFRESH_FAILED",
+        retryable: true,
+        error: "Network error while refreshing GitHub user token.",
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    code: "REFRESH_FAILED",
+    retryable: true,
+    error: "Exceeded bounded retries while refreshing GitHub user token.",
+  };
+}

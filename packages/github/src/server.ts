@@ -167,6 +167,7 @@ function timingSafeHexEqual(a: string, b: string): boolean {
 export interface StoredOAuthStateRecord {
   readonly stateHash: string;
   readonly userId: string;
+  readonly sessionId?: string | null;
   readonly operation: "connect_account" | "install_app" | "reauthorize";
   readonly organizationId: string | null;
   readonly returnTo: string;
@@ -181,18 +182,24 @@ export interface OAuthStateStore {
 
 /**
  * Single-use OAuth state validator & consumer.
- * Rejects missing, malformed, unknown, expired, cross-user, and already-consumed state tokens.
+ * Rejects missing, malformed, unknown, expired, cross-user, cross-session, and already-consumed state tokens.
  */
 export async function validateAndConsumeOAuthState(params: {
   readonly rawState: string;
   readonly expectedUserId: string;
+  readonly expectedSessionId?: string | null;
   readonly store: OAuthStateStore;
   readonly nowMs?: number;
 }): Promise<
   | { readonly ok: true; readonly record: StoredOAuthStateRecord }
   | {
       readonly ok: false;
-      readonly code: "INVALID_STATE" | "EXPIRED_STATE" | "ALREADY_CONSUMED" | "USER_MISMATCH";
+      readonly code:
+        | "INVALID_STATE"
+        | "EXPIRED_STATE"
+        | "ALREADY_CONSUMED"
+        | "USER_MISMATCH"
+        | "SESSION_MISMATCH";
     }
 > {
   if (!params.rawState || params.rawState.length < 16 || params.rawState.length > 256) {
@@ -205,6 +212,9 @@ export async function validateAndConsumeOAuthState(params: {
   }
   if (record.userId !== params.expectedUserId) {
     return { ok: false, code: "USER_MISMATCH" };
+  }
+  if (params.expectedSessionId && record.sessionId !== params.expectedSessionId) {
+    return { ok: false, code: "SESSION_MISMATCH" };
   }
   if (record.consumedAtIso !== null) {
     return { ok: false, code: "ALREADY_CONSUMED" };
@@ -232,11 +242,15 @@ export async function exchangeGitHubOAuthCode(params: {
   readonly clientId: string;
   readonly clientSecret: string;
   readonly redirectUri: string;
+  readonly nowMs?: number;
   readonly fetchImpl?: typeof fetch;
 }): Promise<
   | {
       readonly ok: true;
       readonly accessToken: string;
+      readonly refreshToken: string | null;
+      readonly accessTokenExpiresAtIso: string | null;
+      readonly refreshTokenExpiresAtIso: string | null;
       readonly scope: string;
       readonly tokenType: string;
     }
@@ -246,6 +260,7 @@ export async function exchangeGitHubOAuthCode(params: {
     return { ok: false, error: "Invalid authorization code." };
   }
   const fetchFn = params.fetchImpl ?? globalThis.fetch;
+  const nowMs = params.nowMs ?? Date.now();
   try {
     const resp = await fetchFn("https://github.com/login/oauth/access_token", {
       method: "POST",
@@ -265,6 +280,9 @@ export async function exchangeGitHubOAuthCode(params: {
     }
     const json = (await resp.json()) as {
       access_token?: string;
+      refresh_token?: string;
+      expires_in?: number;
+      refresh_token_expires_in?: number;
       token_type?: string;
       scope?: string;
       error?: string;
@@ -278,9 +296,23 @@ export async function exchangeGitHubOAuthCode(params: {
         ),
       };
     }
+    const accessTokenExpiresAtIso =
+      typeof json.expires_in === "number" && Number.isFinite(json.expires_in) && json.expires_in > 0
+        ? new Date(nowMs + json.expires_in * 1000).toISOString()
+        : null;
+    const refreshTokenExpiresAtIso =
+      typeof json.refresh_token_expires_in === "number" &&
+      Number.isFinite(json.refresh_token_expires_in) &&
+      json.refresh_token_expires_in > 0
+        ? new Date(nowMs + json.refresh_token_expires_in * 1000).toISOString()
+        : null;
     return {
       ok: true,
       accessToken: json.access_token,
+      refreshToken:
+        typeof json.refresh_token === "string" && json.refresh_token ? json.refresh_token : null,
+      accessTokenExpiresAtIso,
+      refreshTokenExpiresAtIso,
       tokenType: json.token_type ?? "bearer",
       scope: json.scope ?? "",
     };
@@ -292,61 +324,140 @@ export async function exchangeGitHubOAuthCode(params: {
   }
 }
 
+export interface VerifiedInstallationRecord {
+  readonly id: number;
+  readonly appId: number | null;
+  readonly accountGithubId: number | null;
+  readonly accountLogin: string | null;
+  readonly accountType: "User" | "Organization" | null;
+  readonly repositorySelection: "selected" | "all";
+  readonly suspendedAt: string | null;
+  readonly permissions: Readonly<Record<string, string>>;
+}
+
 /**
  * Verifies independently that the authenticated GitHub user owns/can access the given installation_id.
+ * Paginates GET /user/installations (bounded to 10 pages = 1000 installations) and checks app_id when supplied.
  * Never trusts `?installation_id=` from a browser redirect alone.
  */
 export async function verifyUserOwnsInstallation(params: {
   readonly userAccessToken: string;
   readonly installationId: number;
+  readonly expectedAppId?: string | number | null;
   readonly apiVersion?: string;
+  readonly maxPages?: number;
   readonly fetchImpl?: typeof fetch;
 }): Promise<{
   readonly verified: boolean;
   readonly accountLogin: string | null;
+  readonly installation: VerifiedInstallationRecord | null;
   readonly error: string | null;
 }> {
   if (!Number.isInteger(params.installationId) || params.installationId <= 0) {
-    return { verified: false, accountLogin: null, error: "Invalid installation_id." };
+    return {
+      verified: false,
+      accountLogin: null,
+      installation: null,
+      error: "Invalid installation_id.",
+    };
   }
   const fetchFn = params.fetchImpl ?? globalThis.fetch;
+  const maxPages = Math.max(1, Math.min(params.maxPages ?? 10, 10));
+  const expectedAppNumeric =
+    params.expectedAppId !== undefined && params.expectedAppId !== null
+      ? Number(params.expectedAppId)
+      : null;
+
   try {
-    const resp = await fetchFn("https://api.github.com/user/installations?per_page=100", {
-      method: "GET",
-      headers: {
-        Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${params.userAccessToken}`,
-        "X-GitHub-Api-Version": params.apiVersion ?? DEFAULT_GITHUB_API_VERSION,
-        "User-Agent": "orbit-lostgit",
-      },
-    });
-    if (!resp.ok) {
-      return {
-        verified: false,
-        accountLogin: null,
-        error: `GitHub installations check returned HTTP ${resp.status}.`,
+    for (let page = 1; page <= maxPages; page++) {
+      const resp = await fetchFn(
+        `https://api.github.com/user/installations?per_page=100&page=${page}`,
+        {
+          method: "GET",
+          headers: {
+            Accept: "application/vnd.github+json",
+            Authorization: `Bearer ${params.userAccessToken}`,
+            "X-GitHub-Api-Version": params.apiVersion ?? DEFAULT_GITHUB_API_VERSION,
+            "User-Agent": "orbit-lostgit",
+          },
+        },
+      );
+      if (!resp.ok) {
+        return {
+          verified: false,
+          accountLogin: null,
+          installation: null,
+          error: `GitHub installations check returned HTTP ${resp.status}.`,
+        };
+      }
+      const json = (await resp.json()) as {
+        total_count?: number;
+        installations?: Array<{
+          id?: number;
+          app_id?: number;
+          repository_selection?: string;
+          suspended_at?: string | null;
+          permissions?: Record<string, string>;
+          account?: { id?: number; login?: string; type?: string };
+        }>;
       };
+      const items = json.installations ?? [];
+      const match = items.find((inst) => inst.id === params.installationId);
+      if (match) {
+        if (
+          expectedAppNumeric !== null &&
+          Number.isFinite(expectedAppNumeric) &&
+          typeof match.app_id === "number" &&
+          match.app_id !== expectedAppNumeric
+        ) {
+          return {
+            verified: false,
+            accountLogin: null,
+            installation: null,
+            error: "Installation does not belong to the configured Orbit GitHub App.",
+          };
+        }
+        const accountType =
+          match.account?.type === "Organization"
+            ? "Organization"
+            : match.account?.type === "User"
+              ? "User"
+              : null;
+        return {
+          verified: true,
+          accountLogin: match.account?.login ?? null,
+          installation: {
+            id: params.installationId,
+            appId: typeof match.app_id === "number" ? match.app_id : null,
+            accountGithubId: typeof match.account?.id === "number" ? match.account.id : null,
+            accountLogin: match.account?.login ?? null,
+            accountType,
+            repositorySelection: match.repository_selection === "all" ? "all" : "selected",
+            suspendedAt: match.suspended_at ?? null,
+            permissions: match.permissions ?? {},
+          },
+          error: null,
+        };
+      }
+      if (items.length < 100) {
+        break;
+      }
+      if (typeof json.total_count === "number" && page * 100 >= json.total_count) {
+        break;
+      }
     }
-    const json = (await resp.json()) as {
-      installations?: Array<{ id?: number; account?: { login?: string } }>;
-    };
-    const match = (json.installations ?? []).find((inst) => inst.id === params.installationId);
-    if (!match) {
-      return {
-        verified: false,
-        accountLogin: null,
-        error: "Authenticated GitHub user does not have access to the requested installation_id.",
-      };
-    }
+
     return {
-      verified: true,
-      accountLogin: match.account?.login ?? null,
-      error: null,
+      verified: false,
+      accountLogin: null,
+      installation: null,
+      error: "Authenticated GitHub user does not have access to the requested installation_id.",
     };
   } catch (err) {
     return {
       verified: false,
       accountLogin: null,
+      installation: null,
       error: sanitizeGitHubErrorText(
         err instanceof Error ? err.message : "Installation verification failed.",
       ),

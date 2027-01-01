@@ -3,6 +3,7 @@ import { ORBIT_BRAND } from "@orbit/config";
 import { createOrbitAdminClient } from "@/lib/supabase/admin";
 import { getPublicSupabaseEnv, getServerSupabaseEnv } from "@/lib/supabase/env";
 import { getPublicGitHubStatus } from "@/server/github/config";
+import { getTokenVaultConfig } from "@/server/github/credentials";
 
 const SCHEMA_TARGET = "0014_security_hardening_and_rls_fixes";
 const PROBE_TIMEOUT_MS = 3_000;
@@ -98,6 +99,7 @@ export async function GET() {
   const publicEnv = getPublicSupabaseEnv();
   const serverEnv = getServerSupabaseEnv();
   const ghStatus = getPublicGitHubStatus();
+  const vaultConfig = await getTokenVaultConfig();
   const authConfigured = publicEnv.state === "CLOUD_CONFIGURED";
   const storageConfigured = Boolean(
     process.env.ORBIT_OBJECT_STORAGE_DIR?.trim() ||
@@ -154,6 +156,8 @@ export async function GET() {
         missing: ghStatus.missing,
         issueCount: ghStatus.issues.length,
         privateKeyConfigured: !ghStatus.missing.includes("GITHUB_APP_PRIVATE_KEY"),
+        tokenVaultState: vaultConfig.state,
+        tokenVaultConfigured: vaultConfig.state === "CONFIGURED",
       },
       storage: {
         status: storageConfigured ? "configured" : "not_configured",

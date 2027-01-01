@@ -3,6 +3,7 @@ import { ConnectGitHubSchema } from "@orbit/github";
 import { sanitizeRedirectPath } from "@orbit/auth";
 import { parseJsonBody, recordAuditEvent } from "@/server/api-context";
 import { githubErrorResponse, requireGitHubConfiguredAndAuth } from "@/server/github/config";
+import { getTokenVaultConfig } from "@/server/github/credentials";
 import { createOrbitAdminClient } from "@/lib/supabase/admin";
 
 export async function POST(request: Request) {
@@ -13,9 +14,24 @@ export async function POST(request: Request) {
   const body = await parseJsonBody(request, ConnectGitHubSchema, ctx.requestId);
   if (!body.ok) return body.response;
 
+  // Fail closed when connecting/reauthorizing account if the server-only encryption vault is absent.
+  // Supabase GitHub OAuth login remains completely unaffected.
+  if (body.data.operation === "connect_account" || body.data.operation === "reauthorize") {
+    const vault = await getTokenVaultConfig();
+    if (vault.state !== "CONFIGURED") {
+      return githubErrorResponse(
+        "SERVICE_UNAVAILABLE",
+        "GitHub credential vault encryption key is not configured on this server. Account connection is unavailable; Supabase login is unaffected.",
+        ctx.requestId,
+        { vaultState: vault.state },
+      );
+    }
+  }
+
   const returnTo = sanitizeRedirectPath(body.data.returnTo, "/app/github");
   const { generateOAuthStateNonce } = await import("@orbit/github/server");
   const nonce = generateOAuthStateNonce();
+  const sessionNonce = generateOAuthStateNonce();
   const expiresAtIso = new Date(Date.now() + 600_000).toISOString();
 
   const admin = createOrbitAdminClient();
@@ -30,7 +46,7 @@ export async function POST(request: Request) {
   const { error: stateErr } = await admin.rpc("orbit_github_create_state", {
     p_state_hash: nonce.hashHex,
     p_user_id: ctx.user.id,
-    p_session_id: ctx.requestId,
+    p_session_id: sessionNonce.hashHex,
     p_operation: body.data.operation,
     p_organization_id: body.data.organizationId ?? null,
     p_return_to: returnTo,
@@ -77,13 +93,15 @@ export async function POST(request: Request) {
     { status: 201, headers: { "x-request-id": ctx.requestId, "cache-control": "no-store" } },
   );
 
-  // Defense-in-depth HttpOnly state cookie bound to this browser session.
-  response.cookies.set("orbit_gh_oauth_state", nonce.hashHex, {
+  // Defense-in-depth HttpOnly state & browser-session cookies bound to this authorization attempt.
+  const cookieOptions = {
     httpOnly: true,
-    sameSite: "lax",
+    sameSite: "lax" as const,
     secure: siteUrl.startsWith("https://"),
     path: "/",
     maxAge: 600,
-  });
+  };
+  response.cookies.set("orbit_gh_oauth_state", nonce.hashHex, cookieOptions);
+  response.cookies.set("orbit_gh_oauth_session", sessionNonce.hashHex, cookieOptions);
   return response;
 }

@@ -156,17 +156,17 @@ function findOrderingIssue(files: readonly string[]): string | null {
   return null;
 }
 
-describe("Supabase migration static security & integrity audit (0001..0014)", () => {
+describe("Supabase migration static security & integrity audit (0001..0017)", () => {
   const migrations = readMigrations();
   const combinedRaw = migrations.map((m) => `-- ${m.name}\n${m.content}`).join("\n\n");
   const combinedExec = migrations.map((m) => stripSqlComments(m.content)).join("\n\n");
 
-  it("contains exactly numbered contiguous migrations 0001..0014 and keeps combined SQL in supabase/setup", () => {
+  it("contains exactly numbered contiguous migrations 0001..0017 and keeps combined SQL in supabase/setup", () => {
     const files = migrations.map((m) => m.name);
     expect(findOrderingIssue(files)).toBeNull();
-    expect(files.length).toBe(14);
+    expect(files.length).toBe(17);
     expect(files[0]).toBe("0001_phase1_boundary.sql");
-    expect(files.at(-1)).toBe("0014_security_hardening_and_rls_fixes.sql");
+    expect(files.at(-1)).toBe("0017_github_repository_authorization.sql");
     expect(fs.existsSync(path.join(migrationsDir, "Orbit-Complete-Database-0001-0014.sql"))).toBe(
       false,
     );
@@ -261,5 +261,30 @@ describe("Supabase migration static security & integrity audit (0001..0014)", ()
     expect(m14).toContain("from auth.users u");
     expect(m14).toContain("idx_gh_bindings_personal_unique");
     expect(m14).toContain("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
+  });
+
+  it("enforces Fix 04.2 + Fix 05 invariants across 0015, 0016, and 0017", () => {
+    const m15 = stripSqlComments(migrations.find((m) => m.name.startsWith("0015_"))?.content ?? "");
+    expect(m15).toContain("grant select, insert on table public.audit_logs to service_role;");
+    expect(m15).toContain(
+      "grant select, insert, update on table public.github_connections to service_role;",
+    );
+    expect(m15).not.toMatch(/\bgrant\s+all\b/i);
+    expect(m15).not.toMatch(/\bdelete\b/i);
+    expect(m15).not.toMatch(/\bto\s+anon\b/i);
+
+    const m16 = stripSqlComments(migrations.find((m) => m.name.startsWith("0016_"))?.content ?? "");
+    expect(m16).toContain("orbit_private.github_encrypted_credentials");
+    expect(m16).toContain("orbit_github_upsert_credential");
+    expect(m16).toContain("orbit_github_find_state_v2");
+    expect(m16).toContain("orbit_github_consume_state_v2");
+
+    const m17 = stripSqlComments(migrations.find((m) => m.name.startsWith("0017_"))?.content ?? "");
+    expect(m17).toContain("public.github_user_repository_access");
+    expect(m17).toContain("orbit_private.user_can_read_gh_repository");
+    expect(m17).toContain("orbit_github_claim_sync_jobs");
+    expect(m17).toContain("orbit_github_complete_sync_job");
+    expect(m17).toContain("orbit_github_fail_sync_job");
+    expect(m17).toContain("state in ('QUEUED', 'CLAIMED', 'RUNNING', 'RETRY_SCHEDULED')");
   });
 });

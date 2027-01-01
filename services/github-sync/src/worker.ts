@@ -81,6 +81,42 @@ export interface ProcessedJobOutcome {
   readonly error: string | null;
 }
 
+export interface FencedSyncQueueStore {
+  claimJobs(params: {
+    readonly workerId: string;
+    readonly limit: number;
+    readonly leaseSeconds: number;
+  }): Promise<readonly SyncJobDescriptor[]>;
+  completeJob(params: {
+    readonly jobId: string;
+    readonly workerId: string;
+    readonly attempt: number;
+  }): Promise<boolean>;
+  failJob(params: {
+    readonly jobId: string;
+    readonly workerId: string;
+    readonly attempt: number;
+    readonly nextState: "RETRY_SCHEDULED" | "DEAD_LETTER";
+    readonly runAfterIso: string | null;
+    readonly error: string;
+  }): Promise<boolean>;
+  heartbeat?(params: {
+    readonly workerId: string;
+    readonly processed: number;
+    readonly failed: number;
+  }): Promise<void>;
+}
+
+export interface WorkerBatchResult {
+  readonly workerId: string;
+  readonly claimed: number;
+  readonly completed: number;
+  readonly retried: number;
+  readonly deadLettered: number;
+  readonly staleRejected: number;
+  readonly outcomes: readonly ProcessedJobOutcome[];
+}
+
 /**
  * Executes a claimed sync job deterministically with sanitized error capture,
  * rate-limit aware backoff, and honest failure transitions (never returns fake COMPLETED
@@ -144,10 +180,157 @@ export async function processClaimedSyncJob(
   }
 }
 
+/**
+ * Cloudflare-compatible bounded batch consumer using fenced DB transitions so a worker
+ * that lost its lease can never overwrite a newer worker's result.
+ */
+export async function runWorkerBatch(params: {
+  readonly workerId: string;
+  readonly store: FencedSyncQueueStore;
+  readonly handlers: SyncJobHandlers;
+  readonly batchSize?: number;
+  readonly leaseSeconds?: number;
+  readonly nowMs?: number;
+}): Promise<WorkerBatchResult> {
+  const limit = Math.max(1, Math.min(params.batchSize ?? 10, 25));
+  const leaseSeconds = Math.max(15, Math.min(params.leaseSeconds ?? 120, 300));
+  const claimedJobs = await params.store.claimJobs({
+    workerId: params.workerId,
+    limit,
+    leaseSeconds,
+  });
+
+  let completed = 0;
+  let retried = 0;
+  let deadLettered = 0;
+  let staleRejected = 0;
+  const outcomes: ProcessedJobOutcome[] = [];
+
+  for (const job of claimedJobs) {
+    const outcome = await processClaimedSyncJob(job, params.handlers, params.nowMs);
+    outcomes.push(outcome);
+
+    if (outcome.finalState === "COMPLETED") {
+      const ok = await params.store.completeJob({
+        jobId: job.id,
+        workerId: params.workerId,
+        attempt: job.attempt,
+      });
+      if (ok) completed++;
+      else staleRejected++;
+    } else {
+      const ok = await params.store.failJob({
+        jobId: job.id,
+        workerId: params.workerId,
+        attempt: job.attempt,
+        nextState: outcome.finalState,
+        runAfterIso: outcome.runAfterIso,
+        error: outcome.error ?? "Sync job failed.",
+      });
+      if (!ok) {
+        staleRejected++;
+      } else if (outcome.finalState === "DEAD_LETTER") {
+        deadLettered++;
+      } else {
+        retried++;
+      }
+    }
+  }
+
+  if (params.store.heartbeat) {
+    await params.store.heartbeat({
+      workerId: params.workerId,
+      processed: completed,
+      failed: retried + deadLettered,
+    });
+  }
+
+  return {
+    workerId: params.workerId,
+    claimed: claimedJobs.length,
+    completed,
+    retried,
+    deadLettered,
+    staleRejected,
+    outcomes,
+  };
+}
+
+/**
+ * Creates a service-role PostgREST store backed by Migration 0017 fenced RPCs.
+ * Compatible with Cloudflare Workers scheduled triggers (zero long-running processes).
+ */
+export function createPostgrestSyncQueueStore(params: {
+  readonly supabaseUrl: string;
+  readonly serviceKey: string;
+  readonly fetchImpl?: typeof fetch;
+}): FencedSyncQueueStore {
+  const fetchFn = params.fetchImpl ?? globalThis.fetch;
+  const base = params.supabaseUrl.replace(/\/+$/, "");
+  const isJwt = params.serviceKey.startsWith("eyJ") && params.serviceKey.split(".").length === 3;
+
+  async function callRpc<T>(name: string, body: Record<string, unknown>): Promise<T> {
+    const headers: Record<string, string> = {
+      apikey: params.serviceKey,
+      "Content-Type": "application/json",
+    };
+    if (isJwt) {
+      headers["Authorization"] = `Bearer ${params.serviceKey}`;
+    }
+    const resp = await fetchFn(`${base}/rest/v1/rpc/${name}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    });
+    if (!resp.ok) {
+      throw new Error(`Sync queue RPC ${name} failed with HTTP ${resp.status}.`);
+    }
+    return (await resp.json()) as T;
+  }
+
+  return {
+    async claimJobs({ workerId, limit, leaseSeconds }) {
+      const data = await callRpc<SyncJobDescriptor[]>("orbit_github_claim_sync_jobs", {
+        p_worker_id: workerId,
+        p_limit: limit,
+        p_lease_seconds: leaseSeconds,
+      });
+      return Array.isArray(data) ? data : [];
+    },
+    async completeJob({ jobId, workerId, attempt }) {
+      const data = await callRpc<boolean>("orbit_github_complete_sync_job", {
+        p_job_id: jobId,
+        p_worker_id: workerId,
+        p_attempt: attempt,
+      });
+      return data === true;
+    },
+    async failJob({ jobId, workerId, attempt, nextState, runAfterIso, error }) {
+      const data = await callRpc<boolean>("orbit_github_fail_sync_job", {
+        p_job_id: jobId,
+        p_worker_id: workerId,
+        p_attempt: attempt,
+        p_next_state: nextState,
+        p_run_after: runAfterIso,
+        p_last_error: error,
+      });
+      return data === true;
+    },
+    async heartbeat({ workerId, processed, failed }) {
+      await callRpc<unknown>("orbit_github_heartbeat_worker", {
+        p_worker_id: workerId,
+        p_jobs_processed: processed,
+        p_jobs_failed: failed,
+      });
+    },
+  };
+}
+
 export function runWorkerPreflight(): void {
   const config = resolveGitHubAppEnv(process.env);
   const supabaseConfigured = Boolean(
-    process.env["NEXT_PUBLIC_SUPABASE_URL"] && process.env["SUPABASE_SECRET_KEY"],
+    process.env["NEXT_PUBLIC_SUPABASE_URL"] &&
+    (process.env["SUPABASE_SECRET_KEY"] || process.env["SUPABASE_SERVICE_ROLE_KEY"]),
   );
 
   process.stdout.write(
@@ -165,7 +348,7 @@ export function runWorkerPreflight(): void {
   }
 
   process.stdout.write(
-    `  Action           : Ready to claim jobs via orbit_private.claim_github_sync_jobs(). Worker deployment & live credentials still required for background execution.\n`,
+    `  Action           : Ready to claim jobs via public.orbit_github_claim_sync_jobs() (fenced Migration 0017 RPCs).\n`,
   );
 }
 

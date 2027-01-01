@@ -3,6 +3,8 @@ import {
   isLeaseExpired,
   planRetryDecision,
   processClaimedSyncJob,
+  runWorkerBatch,
+  type FencedSyncQueueStore,
   type SyncJobDescriptor,
 } from "../src/worker.js";
 
@@ -61,5 +63,44 @@ describe("@orbit/github-sync worker retry, lease, rate-limit & handler safety", 
     expect(leaked.finalState).toBe("RETRY_SCHEDULED");
     expect(leaked.error).not.toContain("ghp_SuperSecret");
     expect(leaked.error).toContain("REDACTED");
+  });
+
+  it("processes a fenced batch, counts stale lease rejections, and sends worker heartbeat", async () => {
+    const completeJob = vi
+      .fn<FencedSyncQueueStore["completeJob"]>()
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false); // simulated lease loss
+    const failJob = vi.fn<FencedSyncQueueStore["failJob"]>().mockResolvedValueOnce(true);
+    const heartbeat = vi.fn(async () => undefined);
+
+    const store: FencedSyncQueueStore = {
+      claimJobs: vi.fn(async () => [
+        { ...baseJob, id: "j-ok", attempt: 1 },
+        { ...baseJob, id: "j-stale", attempt: 1 },
+        { ...baseJob, id: "j-dead", attempt: 3, maxAttempts: 3, jobType: "ACCESS_REVOCATION" },
+      ]),
+      completeJob,
+      failJob,
+      heartbeat,
+    };
+
+    const result = await runWorkerBatch({
+      workerId: "cf-cron-1",
+      store,
+      handlers: {
+        onBranchRefresh: vi.fn(async () => undefined),
+      },
+    });
+
+    expect(result.claimed).toBe(3);
+    expect(result.completed).toBe(1);
+    expect(result.staleRejected).toBe(1);
+    expect(result.deadLettered).toBe(1);
+    expect(result.retried).toBe(0);
+    expect(heartbeat).toHaveBeenCalledWith({
+      workerId: "cf-cron-1",
+      processed: 1,
+      failed: 1,
+    });
   });
 });

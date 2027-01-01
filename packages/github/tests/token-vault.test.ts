@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   decryptVaultCredential,
   encryptVaultCredential,
+  isCredentialExpiringSoon,
+  refreshGitHubUserToken,
   resolveTokenVaultConfig,
 } from "../src/token-vault.js";
 
@@ -117,5 +119,74 @@ describe("@orbit/github/server AES-256-GCM token vault", () => {
       ok: false,
       code: "MALFORMED_ENVELOPE",
     });
+  });
+
+  it("detects expiring credentials and handles token refresh rotation & revoked grants", async () => {
+    const now = Date.parse("2027-01-01T00:00:00.000Z");
+    expect(isCredentialExpiringSoon(null, now)).toBe(false);
+    expect(isCredentialExpiringSoon("invalid-date", now)).toBe(true);
+    expect(isCredentialExpiringSoon(new Date(now + 60_000).toISOString(), now)).toBe(true);
+    expect(isCredentialExpiringSoon(new Date(now + 300_000).toISOString(), now)).toBe(false);
+
+    const okFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          access_token: "ghu_new_access",
+          refresh_token: "ghr_new_refresh",
+          expires_in: 28800,
+          refresh_token_expires_in: 15897600,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+
+    const ok = await refreshGitHubUserToken({
+      refreshToken: "ghr_old",
+      clientId: "cid",
+      clientSecret: "csec",
+      nowMs: now,
+      fetchImpl: okFetch,
+    });
+    expect(ok.ok).toBe(true);
+    if (ok.ok) {
+      expect(ok.accessToken).toBe("ghu_new_access");
+      expect(ok.refreshToken).toBe("ghr_new_refresh");
+      expect(ok.accessTokenExpiresAtIso).toBe(new Date(now + 28_800_000).toISOString());
+    }
+
+    const revokedFetch: typeof fetch = async () =>
+      new Response(JSON.stringify({ error: "bad_refresh_token" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    const revoked = await refreshGitHubUserToken({
+      refreshToken: "ghr_revoked",
+      clientId: "cid",
+      clientSecret: "csec",
+      fetchImpl: revokedFetch,
+    });
+    expect(revoked.ok).toBe(false);
+    if (!revoked.ok) {
+      expect(revoked.code).toBe("REAUTHORIZATION_REQUIRED");
+      expect(revoked.retryable).toBe(false);
+    }
+
+    let attempts = 0;
+    const flakyFetch: typeof fetch = async () => {
+      attempts++;
+      return new Response("upstream error", { status: 502 });
+    };
+    const failed = await refreshGitHubUserToken({
+      refreshToken: "ghr_ok",
+      clientId: "cid",
+      clientSecret: "csec",
+      maxRetries: 1,
+      fetchImpl: flakyFetch,
+    });
+    expect(attempts).toBe(2);
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) {
+      expect(failed.code).toBe("REFRESH_FAILED");
+      expect(failed.retryable).toBe(true);
+    }
   });
 });

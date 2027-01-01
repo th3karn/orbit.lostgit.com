@@ -14,7 +14,12 @@ import {
   CardHeader,
   CardTitle,
 } from "@orbit/ui";
+import { createOrbitServerClient } from "@/lib/supabase/server";
+import { getServerSessionSnapshot } from "@/lib/supabase/session";
 import { getPublicGitHubStatus } from "@/server/github/config";
+import { getTokenVaultConfig } from "@/server/github/credentials";
+
+export const dynamic = "force-dynamic";
 
 export const metadata = {
   title: "GitHub Integration",
@@ -53,9 +58,64 @@ const QUICK_LINKS = [
   },
 ] as const;
 
-export default function GitHubDashboardPage() {
+interface LiveGitHubCounts {
+  readonly installations: number | null;
+  readonly repositories: number | null;
+  readonly imports: number | null;
+  readonly connectionStatus: string | null;
+}
+
+async function loadLiveGitHubCounts(userId: string): Promise<LiveGitHubCounts> {
+  const supabase = await createOrbitServerClient();
+  if (!supabase) {
+    return { installations: null, repositories: null, imports: null, connectionStatus: null };
+  }
+
+  const [inst, repos, imps, conn] = await Promise.all([
+    supabase.from("github_installations" as never).select("id", { count: "exact", head: true }),
+    supabase.from("github_repositories" as never).select("id", { count: "exact", head: true }),
+    supabase
+      .from("github_repository_imports" as never)
+      .select("id", { count: "exact", head: true }),
+    supabase
+      .from("github_connections" as never)
+      .select("connection_status")
+      .eq("user_id", userId)
+      .order("updated_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+  ]);
+
+  const connStatus =
+    conn.data && typeof conn.data === "object"
+      ? String((conn.data as Record<string, unknown>)["connection_status"] ?? "")
+      : null;
+
+  return {
+    installations: inst.error ? null : (inst.count ?? 0),
+    repositories: repos.error ? null : (repos.count ?? 0),
+    imports: imps.error ? null : (imps.count ?? 0),
+    connectionStatus: conn.error ? null : connStatus || null,
+  };
+}
+
+export default async function GitHubDashboardPage() {
   const status = getPublicGitHubStatus();
+  const vault = await getTokenVaultConfig();
+  const session = await getServerSessionSnapshot();
   const configured = status.state === "CONFIGURED";
+  const counts = session.user ? await loadLiveGitHubCounts(session.user.id) : null;
+
+  const badgeLabel = counts?.connectionStatus ?? status.state;
+  const badgeVariant =
+    counts?.connectionStatus === "CONNECTED"
+      ? "success"
+      : counts?.connectionStatus === "REAUTHORIZATION_REQUIRED" ||
+          counts?.connectionStatus === "FAILED"
+        ? "error"
+        : configured
+          ? "neutral"
+          : "warning";
 
   return (
     <div className="max-w-5xl space-y-6">
@@ -64,10 +124,15 @@ export default function GitHubDashboardPage() {
           <h1 className="text-2xl font-semibold tracking-tight">GitHub Integration</h1>
           <p className="text-sm text-[var(--orbit-fg-muted)]">
             Read-only GitHub App integration for authorized repository discovery, dependency
-            intelligence, and Phase 10 cloud workspace preparation.
+            intelligence, and cloud workspace preparation. Separate from Supabase GitHub sign-in.
           </p>
         </div>
-        <Badge variant={configured ? "success" : "warning"}>{status.state}</Badge>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={vault.state === "CONFIGURED" ? "success" : "warning"}>
+            Vault: {vault.state}
+          </Badge>
+          <Badge variant={badgeVariant}>{badgeLabel}</Badge>
+        </div>
       </div>
 
       <Card>
@@ -82,21 +147,41 @@ export default function GitHubDashboardPage() {
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="rounded-md border border-[var(--orbit-border)] p-3">
               <p className="text-xs">Authorized Installations</p>
-              <p className="mt-1 font-mono text-xl text-[var(--orbit-fg)]">0</p>
+              <p className="mt-1 font-mono text-xl text-[var(--orbit-fg)]">
+                {session.user ? (counts?.installations ?? "unavailable") : "0"}
+              </p>
             </div>
             <div className="rounded-md border border-[var(--orbit-border)] p-3">
               <p className="text-xs">Accessible Repositories</p>
-              <p className="mt-1 font-mono text-xl text-[var(--orbit-fg)]">0</p>
+              <p className="mt-1 font-mono text-xl text-[var(--orbit-fg)]">
+                {session.user ? (counts?.repositories ?? "unavailable") : "0"}
+              </p>
             </div>
             <div className="rounded-md border border-[var(--orbit-border)] p-3">
               <p className="text-xs">Imported Repositories</p>
-              <p className="mt-1 font-mono text-xl text-[var(--orbit-fg)]">0</p>
+              <p className="mt-1 font-mono text-xl text-[var(--orbit-fg)]">
+                {session.user ? (counts?.imports ?? "unavailable") : "0"}
+              </p>
             </div>
           </div>
 
+          {vault.state !== "CONFIGURED" ? (
+            <p className="text-xs text-[var(--orbit-warning)]">
+              Server-only <code>ORBIT_TOKEN_ENCRYPTION_KEY</code> is not configured. Account
+              connection fails closed until encryption is enabled; Supabase GitHub login remains
+              available.
+            </p>
+          ) : null}
+
           <div className="flex flex-wrap gap-2">
             <Button asChild variant="primary" size="sm">
-              <Link href="/app/github/connect">Connect GitHub</Link>
+              <Link href="/app/github/connect">
+                {counts?.connectionStatus === "CONNECTED"
+                  ? "Manage Connection"
+                  : counts?.connectionStatus === "REAUTHORIZATION_REQUIRED"
+                    ? "Reauthorize GitHub"
+                    : "Connect GitHub"}
+              </Link>
             </Button>
             <Button asChild variant="outline" size="sm">
               <Link href="/doc/github">Setup Documentation</Link>

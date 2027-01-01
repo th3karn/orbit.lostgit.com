@@ -375,7 +375,7 @@ function extractFunctionHeaders(executableSql: string): string[] {
 }
 
 describe("Supabase migration static policy checks", () => {
-  it("verifies ordered migrations 0001-0014 enable RLS, lock SECURITY DEFINER search_path, and omit hardcoded secrets", () => {
+  it("verifies ordered migrations 0001-0017 enable RLS, lock SECURITY DEFINER search_path, and omit hardcoded secrets", () => {
     const migrationsDir = fileURLToPath(new URL("../../../supabase/migrations", import.meta.url));
     const files = fs.readdirSync(migrationsDir).sort();
     expect(files).toEqual([
@@ -393,6 +393,9 @@ describe("Supabase migration static policy checks", () => {
       "0012_monetization_billing_and_metering.sql",
       "0013_github_private_rpc.sql",
       "0014_security_hardening_and_rls_fixes.sql",
+      "0015_service_role_table_grants.sql",
+      "0016_github_encrypted_credentials.sql",
+      "0017_github_repository_authorization.sql",
     ]);
     expect(validateOrderedMigrations(files)).toEqual({ ok: true });
 

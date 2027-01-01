@@ -1,26 +1,34 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
+import { createRequestId, recordAuditEvent } from "@/server/api-context";
 import { getGitHubServerConfig } from "@/server/github/config";
+import { getValidGitHubUserAccessToken } from "@/server/github/credentials";
+import { syncInstallationRepositoriesForUser } from "@/server/github/sync-service";
 import { createOrbitAdminClient } from "@/lib/supabase/admin";
 import { createOrbitServerClient } from "@/lib/supabase/server";
 
 /**
  * GitHub App Installation Setup URL (/github/setup).
- * SECURITY: NEVER trust `installation_id` query parameters alone as proof of ownership.
- * Validates single-use state nonce AND requires authenticated session verification.
+ * SECURITY:
+ * - NEVER trusts `installation_id` or `setup_action` query parameters alone.
+ * - Validates single-use state nonce bound to user, cookie, AND browser session.
+ * - Verifies ownership server-side via paginated GET /user/installations using decrypted user token.
+ * - Enforces Orbit organization OWNER/ADMIN role before binding an organization installation.
  */
 export async function GET(request: Request) {
   const url = new URL(request.url);
+  const requestId = createRequestId(request);
   const config = getGitHubServerConfig();
 
   const clearCookieRedirect = (targetPath: string) => {
     const resp = NextResponse.redirect(new URL(targetPath, url.origin));
     resp.cookies.delete("orbit_gh_oauth_state");
+    resp.cookies.delete("orbit_gh_oauth_session");
     resp.headers.set("cache-control", "no-store");
     return resp;
   };
 
-  if (config.state !== "CONFIGURED") {
+  if (config.state !== "CONFIGURED" || !config.clientId || !config.clientSecret) {
     return clearCookieRedirect("/app/github/installations?status=not_configured");
   }
 
@@ -43,21 +51,32 @@ export async function GET(request: Request) {
     return clearCookieRedirect("/login?next=/app/github/installations");
   }
 
-  const { hashStateNonce, validateAndConsumeOAuthState } = await import("@orbit/github/server");
+  const { hashStateNonce, validateAndConsumeOAuthState, verifyUserOwnsInstallation } =
+    await import("@orbit/github/server");
   const cookieStore = await cookies();
   const cookieHash = cookieStore.get("orbit_gh_oauth_state")?.value;
-  if (!cookieHash || cookieHash !== hashStateNonce(rawState)) {
+  const sessionCookie = cookieStore.get("orbit_gh_oauth_session")?.value;
+  if (!cookieHash || !sessionCookie || cookieHash !== hashStateNonce(rawState)) {
     return clearCookieRedirect("/app/github/installations?status=invalid_state");
   }
+
+  const rpcClient = admin as unknown as {
+    rpc(
+      fn: string,
+      args: Record<string, unknown>,
+    ): Promise<{ data: unknown; error: { code?: string; message?: string } | null }>;
+  };
 
   const validation = await validateAndConsumeOAuthState({
     rawState,
     expectedUserId: userData.user.id,
+    expectedSessionId: sessionCookie,
     store: {
       async findByHash(stateHash) {
-        const { data, error } = await admin.rpc("orbit_github_find_state", {
+        const { data, error } = await rpcClient.rpc("orbit_github_find_state_v2", {
           p_state_hash: stateHash,
           p_user_id: userData.user.id,
+          p_session_id: sessionCookie,
           p_install: true,
         });
         if (error || !data) return null;
@@ -65,6 +84,7 @@ export async function GET(request: Request) {
         return {
           stateHash: String(row["state_hash"]),
           userId: String(row["user_id"]),
+          sessionId: typeof row["session_id"] === "string" ? row["session_id"] : null,
           operation: row["operation"] as "connect_account" | "install_app" | "reauthorize",
           organizationId: (row["organization_id"] as string | null) ?? null,
           returnTo: String(row["return_to"] ?? "/app/github/installations"),
@@ -73,9 +93,10 @@ export async function GET(request: Request) {
         };
       },
       async consumeAtomically(stateHash, consumedAtIso) {
-        const { data, error } = await admin.rpc("orbit_github_consume_state", {
+        const { data, error } = await rpcClient.rpc("orbit_github_consume_state_v2", {
           p_state_hash: stateHash,
           p_user_id: userData.user.id,
+          p_session_id: sessionCookie,
           p_install: true,
           p_consumed_at: consumedAtIso,
         });
@@ -88,21 +109,173 @@ export async function GET(request: Request) {
     return clearCookieRedirect(`/app/github/installations?status=${validation.code.toLowerCase()}`);
   }
 
+  if (setupAction === "request") {
+    return clearCookieRedirect("/app/github/installations?status=approval_pending");
+  }
+
   const rawInstallationId = url.searchParams.get("installation_id")?.trim() ?? null;
-  if (rawInstallationId && !/^\d{1,20}$/.test(rawInstallationId)) {
+  if (!rawInstallationId || !/^\d{1,20}$/.test(rawInstallationId)) {
+    return clearCookieRedirect("/app/github/installations?status=invalid_installation_id");
+  }
+  const installationIdNum = Number(rawInstallationId);
+  if (!Number.isSafeInteger(installationIdNum) || installationIdNum <= 0) {
     return clearCookieRedirect("/app/github/installations?status=invalid_installation_id");
   }
 
-  // SECURITY: Never bind `installation_id` from a browser redirect alone.
-  // Authoritative binding requires GET /user/installations using a verified server-stored user token
-  // (encrypted credential vault integration pending live Phase 04 credentials).
-  const next = new URL("/app/github/installations", url.origin);
-  next.searchParams.set(
-    "status",
-    setupAction === "request" ? "approval_pending" : "verification_required",
-  );
-  if (rawInstallationId) {
-    next.searchParams.set("pending_installation_id", rawInstallationId);
+  // Enforce Orbit organization OWNER/ADMIN role if binding to an organization.
+  if (validation.record.organizationId) {
+    const { data: membership } = await supabase
+      .from("organization_members")
+      .select("role,status")
+      .eq("organization_id", validation.record.organizationId)
+      .eq("user_id", userData.user.id)
+      .maybeSingle();
+    const okRole =
+      membership &&
+      membership.status === "ACTIVE" &&
+      (membership.role === "OWNER" || membership.role === "ADMIN");
+    if (!okRole) {
+      return clearCookieRedirect("/app/github/installations?status=organization_admin_required");
+    }
   }
-  return clearCookieRedirect(`${next.pathname}${next.search}`);
+
+  // Locate the user's connected GitHub account record.
+  const { data: conn } = await admin
+    .from("github_connections" as never)
+    .select("id,connection_status")
+    .eq("user_id", userData.user.id)
+    .eq("connection_status", "CONNECTED")
+    .order("updated_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (!conn) {
+    return clearCookieRedirect(
+      `/app/github/installations?status=verification_required&pending_installation_id=${encodeURIComponent(rawInstallationId)}`,
+    );
+  }
+  const connectionId = String((conn as Record<string, unknown>)["id"]);
+
+  const tokenResult = await getValidGitHubUserAccessToken({
+    admin,
+    userId: userData.user.id,
+    connectionId,
+    clientId: config.clientId,
+    clientSecret: config.clientSecret,
+  });
+
+  if (!tokenResult.ok) {
+    const nextStatus =
+      tokenResult.code === "REAUTHORIZATION_REQUIRED"
+        ? "reauthorization_required"
+        : "verification_required";
+    return clearCookieRedirect(
+      `/app/github/installations?status=${nextStatus}&pending_installation_id=${encodeURIComponent(rawInstallationId)}`,
+    );
+  }
+
+  const check = await verifyUserOwnsInstallation({
+    userAccessToken: tokenResult.accessToken,
+    installationId: installationIdNum,
+    expectedAppId: config.appId,
+    apiVersion: config.apiVersion,
+  });
+
+  if (!check.verified || !check.installation) {
+    return clearCookieRedirect("/app/github/installations?status=installation_not_verified");
+  }
+
+  const inst = check.installation;
+  const nowIso = new Date().toISOString();
+  const { data: instRow, error: instErr } = await admin
+    .from("github_installations" as never)
+    .upsert(
+      {
+        github_installation_id: inst.id,
+        account_github_id: inst.accountGithubId ?? 0,
+        account_login: inst.accountLogin ?? "unknown",
+        account_type: inst.accountType ?? "User",
+        repository_selection: inst.repositorySelection,
+        permissions: inst.permissions,
+        status: inst.suspendedAt ? "SUSPENDED" : "ACTIVE",
+        suspended_at: inst.suspendedAt,
+        last_synced_at: nowIso,
+        updated_at: nowIso,
+      } as never,
+      { onConflict: "github_installation_id" },
+    )
+    .select("id")
+    .single();
+
+  if (instErr || !instRow) {
+    return clearCookieRedirect("/app/github/installations?status=persistence_failed");
+  }
+
+  const installationRowId = String((instRow as Record<string, unknown>)["id"]);
+  let bindErr: { message?: string } | null = null;
+  if (validation.record.organizationId) {
+    const res = await admin.from("github_installation_bindings" as never).upsert(
+      {
+        installation_id: installationRowId,
+        connection_id: connectionId,
+        user_id: userData.user.id,
+        organization_id: validation.record.organizationId,
+        verified_at: nowIso,
+        status: "ACTIVE",
+      } as never,
+      { onConflict: "installation_id,user_id,organization_id" },
+    );
+    bindErr = res.error;
+  } else {
+    const { data: existingPersonal } = await admin
+      .from("github_installation_bindings" as never)
+      .select("id")
+      .eq("installation_id", installationRowId)
+      .eq("user_id", userData.user.id)
+      .is("organization_id", null)
+      .maybeSingle();
+    if (existingPersonal) {
+      const res = await admin
+        .from("github_installation_bindings" as never)
+        .update({ connection_id: connectionId, verified_at: nowIso, status: "ACTIVE" } as never)
+        .eq("id", String((existingPersonal as Record<string, unknown>)["id"]));
+      bindErr = res.error;
+    } else {
+      const res = await admin.from("github_installation_bindings" as never).insert({
+        installation_id: installationRowId,
+        connection_id: connectionId,
+        user_id: userData.user.id,
+        organization_id: null,
+        verified_at: nowIso,
+        status: "ACTIVE",
+      } as never);
+      bindErr = res.error;
+    }
+  }
+
+  if (bindErr) {
+    return clearCookieRedirect("/app/github/installations?status=persistence_failed");
+  }
+
+  // Trigger bounded initial repository discovery & user-level access mapping.
+  await syncInstallationRepositoriesForUser({
+    admin,
+    userId: userData.user.id,
+    installationRowId,
+    githubInstallationId: inst.id,
+    userAccessToken: tokenResult.accessToken,
+    apiVersion: config.apiVersion,
+  }).catch(() => undefined);
+
+  await recordAuditEvent({
+    actorUserId: userData.user.id,
+    organizationId: validation.record.organizationId,
+    eventType: "GITHUB_INSTALLATION_VERIFIED",
+    targetType: "github_installation",
+    targetId: installationRowId,
+    requestId,
+    metadata: { githubInstallationId: inst.id, accountType: inst.accountType ?? "unknown" },
+  });
+
+  return clearCookieRedirect("/app/github/installations?status=verified");
 }
