@@ -5,19 +5,29 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   Activity,
+  Bell,
+  BookOpen,
   Boxes,
+  Building2,
   ChevronDown,
+  Download,
   FolderGit2,
   GitBranch,
   HardDrive,
+  KeyRound,
+  Laptop,
   LayoutDashboard,
   LogOut,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Settings,
   Terminal,
   User,
   UserCircle,
+  Users,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import type { CloudRuntimeState } from "@orbit/auth";
 import { ORBIT_BRAND } from "@orbit/config";
@@ -61,17 +71,82 @@ interface DashboardShellProps {
   readonly cloudState?: CloudRuntimeState;
   readonly publicConfig?: BrowserSupabasePublicConfig | null;
   readonly sessionUser?: DashboardShellUser | null;
+  readonly unreadNotifications?: number;
 }
 
-const DASHBOARD_NAV = [
-  { href: "/app", label: "Overview", icon: LayoutDashboard },
-  { href: "/app/storage", label: "Storage", icon: HardDrive },
-  { href: "/app/dependencies", label: "Dependencies", icon: Boxes },
-  { href: "/app/projects", label: "Projects", icon: FolderGit2 },
-  { href: "/app/activity", label: "Activity", icon: Activity },
-  { href: "/app/profile", label: "Profile", icon: UserCircle },
-  { href: "/app/settings", label: "Settings", icon: Settings },
-] as const;
+interface NavItem {
+  readonly href: string;
+  readonly label: string;
+  readonly icon: LucideIcon;
+}
+
+interface NavGroup {
+  readonly label: string;
+  readonly items: readonly NavItem[];
+}
+
+const NAV_GROUPS: readonly NavGroup[] = [
+  {
+    label: "Workspace",
+    items: [
+      { href: "/app", label: "Overview", icon: LayoutDashboard },
+      { href: "/app/projects", label: "Projects", icon: FolderGit2 },
+      { href: "/app/github/repositories", label: "Repositories", icon: GitBranch },
+      { href: "/app/dependencies", label: "Dependencies", icon: Boxes },
+      { href: "/app/storage", label: "Storage", icon: HardDrive },
+      { href: "/app/activity", label: "Activity", icon: Activity },
+    ],
+  },
+  {
+    label: "Collaboration",
+    items: [
+      { href: "/app/organizations", label: "Organizations", icon: Building2 },
+      { href: "/app/teams", label: "Teams", icon: Users },
+    ],
+  },
+  {
+    label: "Integrations",
+    items: [
+      { href: "/app/github", label: "GitHub", icon: GitBranch },
+      { href: "/app/settings/devices", label: "Devices", icon: Laptop },
+      { href: "/app/settings/tokens", label: "Access Tokens", icon: KeyRound },
+    ],
+  },
+  {
+    label: "Account",
+    items: [
+      { href: "/app/profile", label: "Profile", icon: UserCircle },
+      { href: "/app/notifications", label: "Notifications", icon: Bell },
+      { href: "/app/settings", label: "Settings", icon: Settings },
+    ],
+  },
+];
+
+const RESOURCE_LINKS: readonly NavItem[] = [
+  { href: "/doc", label: "Documentation", icon: BookOpen },
+  { href: "/doc/cli", label: "CLI Reference", icon: Terminal },
+  { href: "/download", label: "Downloads", icon: Download },
+];
+
+const ALL_NAV_ITEMS: readonly NavItem[] = NAV_GROUPS.flatMap((g) => g.items);
+
+const SIDEBAR_STORAGE_KEY = "orbit.sidebar.collapsed";
+const sidebarListeners = new Set<() => void>();
+
+function subscribeSidebar(listener: () => void): () => void {
+  sidebarListeners.add(listener);
+  return () => {
+    sidebarListeners.delete(listener);
+  };
+}
+
+function getSidebarSnapshot(): boolean {
+  try {
+    return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
 
 function computeInitials(label: string): string {
   const parts = label
@@ -88,17 +163,31 @@ export function DashboardShell({
   cloudState = "CLOUD_NOT_CONFIGURED",
   publicConfig = null,
   sessionUser = null,
+  unreadNotifications = 0,
 }: DashboardShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [filter, setFilter] = React.useState("");
   const [mobileOpen, setMobileOpen] = React.useState(false);
+  const collapsed = React.useSyncExternalStore(subscribeSidebar, getSidebarSnapshot, () => false);
   const [signingOut, setSigningOut] = React.useState(false);
 
-  const activeItem = DASHBOARD_NAV.find((item) => item.href === pathname);
-  const filteredNav = filter.trim()
-    ? DASHBOARD_NAV.filter((item) => item.label.toLowerCase().includes(filter.trim().toLowerCase()))
-    : DASHBOARD_NAV;
+  function toggleCollapsed() {
+    try {
+      window.localStorage.setItem(SIDEBAR_STORAGE_KEY, String(!getSidebarSnapshot()));
+    } catch {
+      // Ignore storage restrictions.
+    }
+    for (const listener of sidebarListeners) {
+      listener();
+    }
+  }
+
+  const activeItem =
+    ALL_NAV_ITEMS.find((item) => item.href === pathname) ??
+    ALL_NAV_ITEMS.find((item) => item.href !== "/app" && pathname.startsWith(`${item.href}/`));
+
+  const normalizedFilter = filter.trim().toLowerCase();
 
   async function handleSignOut() {
     setSigningOut(true);
@@ -124,49 +213,111 @@ export function DashboardShell({
 
   return (
     <div className="flex min-h-screen bg-[var(--orbit-bg)]">
-      <Sidebar className="hidden md:flex">
-        <SidebarHeader>
+      <Sidebar
+        className={cn("hidden transition-[width] duration-150 md:flex", collapsed && "w-16")}
+      >
+        <SidebarHeader className={cn(collapsed && "justify-center px-2")}>
           <Link href="/" className="flex items-center gap-2 text-sm font-semibold">
             <OrbitLogo size={22} />
-            <span>{ORBIT_BRAND.name}</span>
+            {!collapsed ? <span>{ORBIT_BRAND.name}</span> : null}
           </Link>
-          <Badge variant="neutral">Preview</Badge>
+          {!collapsed ? (
+            <button
+              type="button"
+              aria-label="Collapse sidebar"
+              onClick={toggleCollapsed}
+              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--orbit-fg-muted)] hover:bg-[var(--orbit-elevated)] hover:text-[var(--orbit-fg)]"
+            >
+              <PanelLeftClose className="h-4 w-4" />
+            </button>
+          ) : null}
         </SidebarHeader>
 
         <SidebarContent>
-          <SidebarGroup>
-            <SidebarGroupLabel>Workspace</SidebarGroupLabel>
-            <nav aria-label="Dashboard navigation" className="space-y-1">
-              {filteredNav.map((item) => {
-                const Icon = item.icon;
-                const active = pathname === item.href;
-                return (
-                  <Link key={item.href} href={item.href} className="block">
-                    <SidebarItem active={active}>
-                      <Icon className="h-4 w-4 shrink-0" />
-                      <span>{item.label}</span>
-                    </SidebarItem>
-                  </Link>
-                );
-              })}
-            </nav>
-          </SidebarGroup>
+          {collapsed ? (
+            <div className="flex justify-center pb-2">
+              <button
+                type="button"
+                aria-label="Expand sidebar"
+                onClick={toggleCollapsed}
+                className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-[var(--orbit-fg-muted)] hover:bg-[var(--orbit-elevated)] hover:text-[var(--orbit-fg)]"
+              >
+                <PanelLeftOpen className="h-4 w-4" />
+              </button>
+            </div>
+          ) : null}
 
-          <SidebarGroup>
-            <SidebarGroupLabel>Local Tooling</SidebarGroupLabel>
-            <Link href="/doc/cli" className="block">
-              <SidebarItem>
-                <Terminal className="h-4 w-4 shrink-0" />
-                <span>CLI Reference</span>
-              </SidebarItem>
-            </Link>
-          </SidebarGroup>
+          {NAV_GROUPS.map((group) => {
+            const visibleItems = normalizedFilter
+              ? group.items.filter((i) => i.label.toLowerCase().includes(normalizedFilter))
+              : group.items;
+            if (visibleItems.length === 0) return null;
+            return (
+              <SidebarGroup key={group.label}>
+                {!collapsed ? <SidebarGroupLabel>{group.label}</SidebarGroupLabel> : null}
+                <nav aria-label={`${group.label} navigation`} className="space-y-0.5">
+                  {visibleItems.map((item) => {
+                    const Icon = item.icon;
+                    const active =
+                      pathname === item.href ||
+                      (item.href !== "/app" &&
+                        pathname.startsWith(`${item.href}/`) &&
+                        !(
+                          item.href === "/app/github" &&
+                          pathname.startsWith("/app/github/repositories")
+                        ));
+                    return (
+                      <Link key={item.href} href={item.href} title={item.label} className="block">
+                        <SidebarItem
+                          active={active}
+                          className={cn(collapsed && "justify-center px-0")}
+                        >
+                          <Icon className="h-4 w-4 shrink-0" />
+                          {!collapsed ? (
+                            <span className="flex flex-1 items-center justify-between gap-2 truncate">
+                              <span>{item.label}</span>
+                              {item.href === "/app/notifications" && unreadNotifications > 0 ? (
+                                <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--orbit-accent)] px-1 text-[10px] font-semibold text-white">
+                                  {unreadNotifications > 99 ? "99+" : unreadNotifications}
+                                </span>
+                              ) : null}
+                            </span>
+                          ) : null}
+                        </SidebarItem>
+                      </Link>
+                    );
+                  })}
+                </nav>
+              </SidebarGroup>
+            );
+          })}
+
+          {!collapsed ? (
+            <SidebarGroup>
+              <SidebarGroupLabel>Resources</SidebarGroupLabel>
+              <nav aria-label="Resources navigation" className="space-y-0.5">
+                {RESOURCE_LINKS.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <Link key={item.href} href={item.href} className="block">
+                      <SidebarItem>
+                        <Icon className="h-4 w-4 shrink-0" />
+                        <span>{item.label}</span>
+                      </SidebarItem>
+                    </Link>
+                  );
+                })}
+              </nav>
+            </SidebarGroup>
+          ) : null}
         </SidebarContent>
 
-        <SidebarFooter className="flex items-center justify-between text-xs text-[var(--orbit-fg-muted)]">
-          <span>v{ORBIT_BRAND.version}</span>
-          {footerBadge}
-        </SidebarFooter>
+        {!collapsed ? (
+          <SidebarFooter className="flex items-center justify-between text-xs text-[var(--orbit-fg-muted)]">
+            <span>v{ORBIT_BRAND.version}</span>
+            {footerBadge}
+          </SidebarFooter>
+        ) : null}
       </Sidebar>
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -215,6 +366,20 @@ export function DashboardShell({
               onClear={() => setFilter("")}
               className="hidden sm:flex w-44"
             />
+            {sessionUser ? (
+              <Link
+                href="/app/notifications"
+                aria-label={`Notifications (${unreadNotifications} unread)`}
+                className="relative inline-flex h-8 w-8 items-center justify-center rounded-md border border-[var(--orbit-border)] bg-[var(--orbit-surface)] text-[var(--orbit-fg-muted)] hover:bg-[var(--orbit-elevated)] hover:text-[var(--orbit-fg)]"
+              >
+                <Bell className="h-4 w-4" />
+                {unreadNotifications > 0 ? (
+                  <span className="absolute -right-1 -top-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--orbit-accent)] px-1 text-[10px] font-semibold text-white">
+                    {unreadNotifications > 9 ? "9+" : unreadNotifications}
+                  </span>
+                ) : null}
+              </Link>
+            ) : null}
             <ThemeSwitcher />
             {sessionUser ? (
               <DropdownMenu>
@@ -249,6 +414,12 @@ export function DashboardShell({
                     <Link href="/app/profile">
                       <UserCircle className="h-4 w-4" />
                       <span>Profile</span>
+                    </Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem asChild>
+                    <Link href="/app/organizations">
+                      <Building2 className="h-4 w-4" />
+                      <span>Organizations</span>
                     </Link>
                   </DropdownMenuItem>
                   <DropdownMenuItem asChild>
@@ -292,30 +463,37 @@ export function DashboardShell({
         {mobileOpen ? (
           <nav
             aria-label="Mobile dashboard navigation"
-            className="border-b border-[var(--orbit-border)] bg-[var(--orbit-surface)] p-3 md:hidden"
+            className="space-y-3 border-b border-[var(--orbit-border)] bg-[var(--orbit-surface)] p-3 md:hidden"
           >
-            <div className="grid grid-cols-2 gap-1">
-              {DASHBOARD_NAV.map((item) => {
-                const Icon = item.icon;
-                const active = pathname === item.href;
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    onClick={() => setMobileOpen(false)}
-                    className={cn(
-                      "flex items-center gap-2 rounded-md px-2.5 py-2 text-xs font-medium",
-                      active
-                        ? "bg-[var(--orbit-elevated)] text-[var(--orbit-fg)]"
-                        : "text-[var(--orbit-fg-muted)]",
-                    )}
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                    <span>{item.label}</span>
-                  </Link>
-                );
-              })}
-            </div>
+            {NAV_GROUPS.map((group) => (
+              <div key={group.label} className="space-y-1">
+                <p className="px-2 text-[10px] font-semibold uppercase tracking-wider text-[var(--orbit-fg-muted)]">
+                  {group.label}
+                </p>
+                <div className="grid grid-cols-2 gap-1">
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    const active = pathname === item.href;
+                    return (
+                      <Link
+                        key={item.href}
+                        href={item.href}
+                        onClick={() => setMobileOpen(false)}
+                        className={cn(
+                          "flex items-center gap-2 rounded-md px-2.5 py-2 text-xs font-medium",
+                          active
+                            ? "bg-[var(--orbit-elevated)] text-[var(--orbit-fg)]"
+                            : "text-[var(--orbit-fg-muted)]",
+                        )}
+                      >
+                        <Icon className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">{item.label}</span>
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </nav>
         ) : null}
 
