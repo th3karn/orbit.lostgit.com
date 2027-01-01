@@ -156,17 +156,17 @@ function findOrderingIssue(files: readonly string[]): string | null {
   return null;
 }
 
-describe("Supabase migration static security & integrity audit (0001..0017)", () => {
+describe("Supabase migration static security & integrity audit (0001..0018)", () => {
   const migrations = readMigrations();
   const combinedRaw = migrations.map((m) => `-- ${m.name}\n${m.content}`).join("\n\n");
   const combinedExec = migrations.map((m) => stripSqlComments(m.content)).join("\n\n");
 
-  it("contains exactly numbered contiguous migrations 0001..0017 and keeps combined SQL in supabase/setup", () => {
+  it("contains exactly numbered contiguous migrations 0001..0018 and keeps combined SQL in supabase/setup", () => {
     const files = migrations.map((m) => m.name);
     expect(findOrderingIssue(files)).toBeNull();
-    expect(files.length).toBe(17);
+    expect(files.length).toBe(18);
     expect(files[0]).toBe("0001_phase1_boundary.sql");
-    expect(files.at(-1)).toBe("0017_github_repository_authorization.sql");
+    expect(files.at(-1)).toBe("0018_github_anonymous_privilege_hardening.sql");
     expect(fs.existsSync(path.join(migrationsDir, "Orbit-Complete-Database-0001-0014.sql"))).toBe(
       false,
     );
@@ -286,5 +286,18 @@ describe("Supabase migration static security & integrity audit (0001..0017)", ()
     expect(m17).toContain("orbit_github_complete_sync_job");
     expect(m17).toContain("orbit_github_fail_sync_job");
     expect(m17).toContain("state in ('QUEUED', 'CLAIMED', 'RUNNING', 'RETRY_SCHEDULED')");
+
+    const m18 = stripSqlComments(migrations.find((m) => m.name.startsWith("0018_"))?.content ?? "");
+    expect(m18).toContain(
+      "revoke all on table public.github_integration_events from public, anon;",
+    );
+    expect(m18).toContain("revoke all on table public.github_connections from public, anon;");
+    expect(m18).toContain("revoke all on table public.github_repositories from public, anon;");
+    expect(m18).toContain("revoke all on table public.audit_logs from public, anon;");
+    expect(m18).toContain(
+      "alter default privileges in schema public revoke all on tables from public, anon;",
+    );
+    expect(m18).not.toMatch(/\bgrant\s+all\b/i);
+    expect(m18).not.toMatch(/\bdelete\b/i);
   });
 });
