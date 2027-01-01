@@ -133,9 +133,10 @@ export async function recordAuditEvent(params: {
 }): Promise<void> {
   const admin = createOrbitAdminClient();
   if (!admin) {
+    console.error("Orbit audit write skipped: admin client unavailable.");
     return;
   }
-  await admin.from("audit_logs").insert({
+  const { error } = await admin.from("audit_logs").insert({
     actor_user_id: params.actorUserId,
     organization_id: params.organizationId ?? null,
     event_type: params.eventType,
@@ -144,6 +145,9 @@ export async function recordAuditEvent(params: {
     request_id: params.requestId,
     metadata: params.metadata ?? {},
   });
+  if (error) {
+    console.error("Orbit audit write failed.");
+  }
 }
 
 export function handleUnexpectedError(err: unknown, requestId: string): NextResponse {
